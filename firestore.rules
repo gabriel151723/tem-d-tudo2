@@ -1,0 +1,289 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLAR 0: Global Default-Deny Catch-All
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PILLAR 1: Hardened Global Helpers (Zero Client-Claim Trust)
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'gabriel.gold1709@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // PILLAR 2: Validation Blueprints (Anti-Update-Gap & Strict Schema)
+    // =========================================================================
+    function isValidAdmin(data) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role.size() <= 32 && data.role in ['admin', 'super_admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data is map &&
+        data.keys().hasAll(['id', 'sku', 'name', 'category', 'system', 'stock', 'demo']) &&
+        data.keys().hasOnly(['id', 'sku', 'name', 'oem', 'category', 'system', 'application', 'stock', 'demo']) &&
+        isValidId(data.id) &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        (!('oem' in data) || (data.oem is string && data.oem.size() <= 120)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 160 &&
+        data.system is string && data.system.size() >= 1 && data.system.size() <= 120 &&
+        (!('application' in data) || (data.application is string && data.application.size() <= 600)) &&
+        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
+        data.demo is bool;
+    }
+
+    function isValidOrder(data) {
+      return data is map &&
+        data.keys().hasAll([
+          'id', 'protocol', 'status', 'customerName', 'customerPhone',
+          'customerCity', 'itemsCount', 'itemsSummary', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'protocol', 'status', 'customerName', 'customerPhone',
+          'customerCity', 'vehicle', 'notes', 'itemsCount', 'itemsSummary',
+          'createdAt', 'totalValue', 'proposalSentAt', 'approvedAt', 'saleId', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.protocol is string && data.protocol.size() >= 4 && data.protocol.size() <= 40 &&
+        data.status is string && data.status.size() <= 40 &&
+        data.status in [
+          'Pendente de Cotação',
+          'Em Atendimento',
+          'Proposta Enviada',
+          'Aprovado',
+          'Concluído',
+          'Cancelado'
+        ] &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 40 &&
+        data.customerCity is string && data.customerCity.size() >= 2 && data.customerCity.size() <= 100 &&
+        (!('vehicle' in data) || (data.vehicle is string && data.vehicle.size() <= 240)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 4000)) &&
+        data.itemsCount is number && data.itemsCount >= 1 && data.itemsCount <= 100 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 4000 &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
+        (!('totalValue' in data) || (data.totalValue is number && data.totalValue >= 0 && data.totalValue <= 100000000)) &&
+        (!('proposalSentAt' in data) || (data.proposalSentAt is string && data.proposalSentAt.size() <= 64)) &&
+        (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 64)) &&
+        (!('saleId' in data) || isValidId(data.saleId)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidClienteMap(cliente) {
+      return cliente is map &&
+        cliente.keys().hasAll(['nome', 'telefone']) &&
+        cliente.keys().hasOnly(['nome', 'telefone']) &&
+        cliente.nome is string && cliente.nome.size() >= 2 && cliente.nome.size() <= 120 &&
+        cliente.telefone is string && cliente.telefone.size() >= 8 && cliente.telefone.size() <= 40;
+    }
+
+    function isValidVeiculoMap(veiculo) {
+      return veiculo is map &&
+        veiculo.keys().hasAll(['modelo', 'ano']) &&
+        veiculo.keys().hasOnly(['modelo', 'ano']) &&
+        veiculo.modelo is string && veiculo.modelo.size() >= 1 && veiculo.modelo.size() <= 160 &&
+        veiculo.ano is string && veiculo.ano.size() >= 1 && veiculo.ano.size() <= 40;
+    }
+
+    function isValidSolicitacaoCreate(data) {
+      return data is map &&
+        data.keys().hasAll(['cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao']) &&
+        data.keys().hasOnly([
+          'cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao',
+          'protocolo', 'origem', 'idempotencyKey'
+        ]) &&
+        isValidClienteMap(data.cliente) &&
+        isValidVeiculoMap(data.veiculo) &&
+        data.peca_solicitada is string && data.peca_solicitada.size() >= 2 && data.peca_solicitada.size() <= 4000 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        data.status == 'pendente' &&
+        data.data_criacao is timestamp &&
+        (!('protocolo' in data) || (data.protocolo is string && data.protocolo.size() <= 40)) &&
+        (!('origem' in data) || (data.origem is string && data.origem.size() <= 64)) &&
+        (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128));
+    }
+
+    function isValidSolicitacaoUpdate(data) {
+      return data is map &&
+        data.keys().hasAll(['cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao']) &&
+        data.keys().hasOnly([
+          'cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao',
+          'protocolo', 'proposta', 'observacoes', 'origem', 'idempotencyKey',
+          'valor_total', 'proposta_enviada_em', 'proposta_enviada_canal',
+          'aprovado_em', 'venda_id', 'updatedAt'
+        ]) &&
+        isValidClienteMap(data.cliente) &&
+        isValidVeiculoMap(data.veiculo) &&
+        data.peca_solicitada is string && data.peca_solicitada.size() >= 2 && data.peca_solicitada.size() <= 4000 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        data.status in [
+          'pendente',
+          'em_atendimento',
+          'proposta_enviada',
+          'aprovado',
+          'concluido',
+          'cancelado'
+        ] &&
+        data.data_criacao is timestamp &&
+        (!('protocolo' in data) || (data.protocolo is string && data.protocolo.size() <= 40)) &&
+        (!('proposta' in data) || (data.proposta is string && data.proposta.size() <= 2000)) &&
+        (!('observacoes' in data) || (data.observacoes is string && data.observacoes.size() <= 2000)) &&
+        (!('origem' in data) || (data.origem is string && data.origem.size() <= 64)) &&
+        (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
+        (!('valor_total' in data) || (data.valor_total is number && data.valor_total >= 0 && data.valor_total <= 100000000)) &&
+        (!('proposta_enviada_em' in data) || (data.proposta_enviada_em is string && data.proposta_enviada_em.size() <= 64)) &&
+        (!('proposta_enviada_canal' in data) || (data.proposta_enviada_canal is string && data.proposta_enviada_canal.size() <= 32 && data.proposta_enviada_canal in ['whatsapp', 'email', 'telefone', 'presencial'])) &&
+        (!('aprovado_em' in data) || (data.aprovado_em is string && data.aprovado_em.size() <= 64)) &&
+        (!('venda_id' in data) || isValidId(data.venda_id)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // =========================================================================
+    // COLLECTION 1: /admins/{adminId} (RBAC Source of Truth)
+    // =========================================================================
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && ((isSignedIn() && request.auth.uid == adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // =========================================================================
+    // COLLECTION 2: /products/{productId} (Public Catalog, Admin-Only Write)
+    // =========================================================================
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) &&
+        incoming().id == productId;
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'sku', 'name', 'oem', 'category', 'system', 'application', 'stock', 'demo'
+        ]);
+      // Protect stocked inventory from accidental hard deletion
+      allow delete: if isAdmin() && isValidId(productId) && existing().stock == 0;
+    }
+
+    // =========================================================================
+    // COLLECTION 3: /orders/{orderId} (Validated Quote Create, Admin ERP
+    // Read/Update, Historical Delete Permanently Blocked)
+    // =========================================================================
+    match /orders/{orderId} {
+      allow get: if isAdmin() && isValidId(orderId);
+      allow list: if isAdmin();
+      // Public quote creation is strictly schema-validated (status locked to initial pending state;
+      // financial/ERP fields forbidden on create; no overwrite possible since update is admin-only).
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().status == 'Pendente de Cotação' &&
+        !('totalValue' in incoming()) &&
+        !('proposalSentAt' in incoming()) &&
+        !('approvedAt' in incoming()) &&
+        !('saleId' in incoming()) &&
+        !('updatedAt' in incoming());
+      allow update: if isAdmin() && isValidId(orderId) && isValidOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().protocol == existing().protocol &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status != 'Concluído' &&
+        existing().status != 'Cancelado' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'totalValue', 'proposalSentAt', 'approvedAt', 'saleId', 'updatedAt'
+        ]);
+      // Historical commercial records cannot be physically deleted (use status: 'Cancelado')
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 4: /solicitacoes_orcamento/{solicitacaoId}
+    // (Validated Quote Create, Admin ERP Read/Update, Historical Delete Blocked)
+    // =========================================================================
+    match /solicitacoes_orcamento/{solicitacaoId} {
+      allow get: if isAdmin() && isValidId(solicitacaoId);
+      allow list: if isAdmin();
+      // Public quote creation is strictly schema-validated (exact allowlisted keys,
+      // status locked to 'pendente', server timestamp enforced, zero public reads).
+      allow create: if isValidId(solicitacaoId) && isValidSolicitacaoCreate(incoming()) &&
+        incoming().status == 'pendente' &&
+        incoming().data_criacao == request.time;
+      allow update: if isAdmin() && isValidId(solicitacaoId) && isValidSolicitacaoUpdate(incoming()) &&
+        incoming().data_criacao == existing().data_criacao &&
+        (!('origem' in existing()) || incoming().origem == existing().origem) &&
+        (!('idempotencyKey' in existing()) || incoming().idempotencyKey == existing().idempotencyKey) &&
+        existing().status != 'concluido' &&
+        existing().status != 'cancelado' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'peca_solicitada', 'cliente', 'veiculo', 'protocolo',
+          'proposta', 'observacoes', 'valor_total', 'proposta_enviada_em',
+          'proposta_enviada_canal', 'aprovado_em', 'venda_id', 'updatedAt'
+        ]);
+      // Historical quote records cannot be physically deleted (use status: 'cancelado')
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTIONS 5 & 6: Server-Only Persistent Idempotency & Rate-Limit Stores
+    // (Accessed exclusively via Firebase Admin SDK on backend /api/quotes/*)
+    // =========================================================================
+    match /quote_idempotency/{idempotencyKey} {
+      allow read, write: if false;
+    }
+
+    match /quote_rate_limits/{bucketKey} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 7: /test/{testId} (Read-Only Connection Diagnostic)
+    // =========================================================================
+    match /test/{testId} {
+      allow get: if testId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

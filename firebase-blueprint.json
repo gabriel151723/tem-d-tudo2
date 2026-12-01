@@ -1,0 +1,466 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator record in /admins/{adminId}",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified administrator email address",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "description": "Administrative role level",
+          "enum": ["admin", "super_admin"],
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Automotive or industrial part in the Tem de Tudo catalog",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique product identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "description": "Stock keeping unit code",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "description": "Technical name of the component",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "oem": {
+          "type": "string",
+          "description": "OEM reference number",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Vehicle or machine category",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "system": {
+          "type": "string",
+          "description": "Mechanical subsystem",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "application": {
+          "type": "string",
+          "description": "Technical application description",
+          "maxLength": 600
+        },
+        "stock": {
+          "type": "number",
+          "description": "Available quantity in stock"
+        },
+        "demo": {
+          "type": "boolean",
+          "description": "Whether item is from initial seed"
+        }
+      },
+      "required": ["id", "sku", "name", "category", "system", "stock", "demo"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer quote order created atomically by server Admin SDK (contains PII; read/update restricted to verified admins; physical delete permanently disabled)",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique order UUID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "protocol": {
+          "type": "string",
+          "description": "Human-readable protocol number",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "description": "Current status of the quote order",
+          "enum": [
+            "Pendente de Cotação",
+            "Em Atendimento",
+            "Proposta Enviada",
+            "Aprovado",
+            "Concluído",
+            "Cancelado"
+          ],
+          "maxLength": 40
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer or company name",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "customerPhone": {
+          "type": "string",
+          "description": "Customer WhatsApp or phone",
+          "minLength": 8,
+          "maxLength": 40
+        },
+        "customerCity": {
+          "type": "string",
+          "description": "Customer city and state",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "vehicle": {
+          "type": "string",
+          "description": "Vehicle or machine details",
+          "maxLength": 240
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional technical notes",
+          "maxLength": 4000
+        },
+        "itemsCount": {
+          "type": "number",
+          "description": "Total number of distinct items"
+        },
+        "itemsSummary": {
+          "type": "string",
+          "description": "Formatted summary of requested items",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp",
+          "minLength": 10,
+          "maxLength": 64
+        },
+        "totalValue": {
+          "type": "number",
+          "description": "Optional commercial proposal total value in BRL set by ERP"
+        },
+        "proposalSentAt": {
+          "type": "string",
+          "description": "ISO timestamp when proposal dispatch was actually confirmed by ERP operator",
+          "maxLength": 64
+        },
+        "approvedAt": {
+          "type": "string",
+          "description": "ISO timestamp when customer approved the proposal",
+          "maxLength": 64
+        },
+        "saleId": {
+          "type": "string",
+          "description": "Linked finalized sale ID created by ERP",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last ERP update",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "protocol",
+        "status",
+        "customerName",
+        "customerPhone",
+        "customerCity",
+        "itemsCount",
+        "itemsSummary",
+        "createdAt"
+      ]
+    },
+    "ClienteSolicitacao": {
+      "title": "ClienteSolicitacao",
+      "description": "Customer contact map inside SolicitacaoOrcamento",
+      "type": "object",
+      "properties": {
+        "nome": {
+          "type": "string",
+          "description": "Customer full name or company name",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "telefone": {
+          "type": "string",
+          "description": "Customer WhatsApp or phone with DDD",
+          "minLength": 8,
+          "maxLength": 40
+        }
+      },
+      "required": ["nome", "telefone"]
+    },
+    "VeiculoSolicitacao": {
+      "title": "VeiculoSolicitacao",
+      "description": "Vehicle make, model, motor and year map inside SolicitacaoOrcamento",
+      "type": "object",
+      "properties": {
+        "modelo": {
+          "type": "string",
+          "description": "Vehicle or machine brand, model and motor",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "ano": {
+          "type": "string",
+          "description": "Vehicle or machine manufacturing year",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": ["modelo", "ano"]
+    },
+    "SolicitacaoOrcamento": {
+      "title": "SolicitacaoOrcamento",
+      "description": "On-demand quote request persisted atomically by server backend (Admin SDK); direct public client writes blocked; read/update restricted to verified admins; physical delete permanently disabled",
+      "type": "object",
+      "properties": {
+        "cliente": {
+          "type": "object",
+          "$ref": "#/entities/ClienteSolicitacao",
+          "description": "Customer contact details (nome, telefone)"
+        },
+        "veiculo": {
+          "type": "object",
+          "$ref": "#/entities/VeiculoSolicitacao",
+          "description": "Vehicle details (modelo, ano)"
+        },
+        "peca_solicitada": {
+          "type": "string",
+          "description": "Requested part description, OEM code or observations",
+          "minLength": 2,
+          "maxLength": 4000
+        },
+        "status": {
+          "type": "string",
+          "description": "Processing status of the quote request across site and ERP lifecycle",
+          "enum": [
+            "pendente",
+            "em_atendimento",
+            "proposta_enviada",
+            "aprovado",
+            "concluido",
+            "cancelado"
+          ],
+          "maxLength": 40
+        },
+        "data_criacao": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp"
+        },
+        "protocolo": {
+          "type": "string",
+          "description": "Canonical protocol reference shared between site and ERP",
+          "maxLength": 40
+        },
+        "proposta": {
+          "type": "string",
+          "description": "Commercial quote proposal written by the ERP operator",
+          "maxLength": 2000
+        },
+        "observacoes": {
+          "type": "string",
+          "description": "Internal or customer observations from the ERP",
+          "maxLength": 2000
+        },
+        "origem": {
+          "type": "string",
+          "description": "Immutable origin identifier written by the server backend (e.g. site-tem-d-tudo)",
+          "maxLength": 64
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Immutable server-assigned persistent idempotency key linking this quote to /quote_idempotency",
+          "maxLength": 128
+        },
+        "valor_total": {
+          "type": "number",
+          "description": "Total monetary value of the commercial proposal in BRL"
+        },
+        "proposta_enviada_em": {
+          "type": "string",
+          "description": "ISO timestamp confirmed only after proposal dispatch action completes",
+          "maxLength": 64
+        },
+        "proposta_enviada_canal": {
+          "type": "string",
+          "description": "Channel through which the proposal was actually dispatched",
+          "enum": ["whatsapp", "email", "telefone", "presencial"],
+          "maxLength": 32
+        },
+        "aprovado_em": {
+          "type": "string",
+          "description": "ISO timestamp when customer accepted the proposal",
+          "maxLength": 64
+        },
+        "venda_id": {
+          "type": "string",
+          "description": "Linked finalized sale ID written by ERP upon transactional stock deduction",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last ERP update",
+          "maxLength": 64
+        }
+      },
+      "required": ["cliente", "veiculo", "peca_solicitada", "status", "data_criacao"]
+    },
+    "QuoteIdempotencyRecord": {
+      "title": "QuoteIdempotencyRecord",
+      "description": "Server-only (Firebase Admin SDK) persistent idempotency lock preventing duplicate quote creation across tabs, devices, and serverless instances. All client reads and writes are denied.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Canonical document ID created in solicitacoes_orcamento and orders",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "protocol": {
+          "type": "string",
+          "description": "Canonical protocol returned to the customer and ERP",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "payloadHash": {
+          "type": "string",
+          "description": "SHA-256 hash of normalized business fields",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO confirmation timestamp returned after atomic commit"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of lock creation"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "TTL expiration timestamp"
+        }
+      },
+      "required": ["requestId", "protocol", "payloadHash", "confirmedAt", "createdAt", "expiresAt"]
+    },
+    "QuoteRateLimitBucket": {
+      "title": "QuoteRateLimitBucket",
+      "description": "Server-only (Firebase Admin SDK) persistent sliding-window rate limit bucket keyed by salted hash of trusted client IP or normalized phone. All client reads and writes are denied.",
+      "type": "object",
+      "properties": {
+        "timestamps": {
+          "type": "array",
+          "description": "Array of epoch millisecond timestamps within the active sliding window",
+          "items": {
+            "type": "number"
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "TTL expiration timestamp"
+        }
+      },
+      "required": ["timestamps", "updatedAt", "expiresAt"]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Diagnostic document used for Firestore connectivity verification",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Connection status flag",
+          "maxLength": 32
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized administrators for the Management System (RBAC source of truth)"
+    },
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Public storefront catalog products (public read, admin-only write)"
+    },
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/Order"
+      },
+      "description": "Customer quote orders persisted atomically by the server backend (Firebase Admin SDK); direct public writes blocked; admin-only read/update; physical delete disabled"
+    },
+    "/solicitacoes_orcamento/{solicitacaoId}": {
+      "schema": {
+        "$ref": "#/entities/SolicitacaoOrcamento"
+      },
+      "description": "On-demand quote requests persisted atomically by the server backend (Firebase Admin SDK); direct public writes blocked; admin-only read/update; physical delete disabled"
+    },
+    "/quote_idempotency/{idempotencyKey}": {
+      "schema": {
+        "$ref": "#/entities/QuoteIdempotencyRecord"
+      },
+      "description": "Server-only (Admin SDK) persistent idempotency store — all client access explicitly denied"
+    },
+    "/quote_rate_limits/{bucketKey}": {
+      "schema": {
+        "$ref": "#/entities/QuoteRateLimitBucket"
+      },
+      "description": "Server-only (Admin SDK) persistent rate-limit buckets — all client access explicitly denied"
+    },
+    "/test/{testId}": {
+      "schema": {
+        "$ref": "#/entities/TestConnection"
+      },
+      "description": "Read-only connectivity verification endpoint for getDocFromServer"
+    }
+  }
+}

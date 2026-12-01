@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+
+# Environment files & local Firebase credentials (never commit secrets)
+.env
+.env.*
+!.env.example
+firebase-applet-config.json

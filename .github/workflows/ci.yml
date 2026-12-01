@@ -1,0 +1,79 @@
+name: CI — Security, Contract & Production Readiness Gate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-security-contract:
+    name: Typecheck, Rules Lint, Contract Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript static check
+        run: npm run lint
+
+      - name: Lint Firestore Security Rules (sync & static audit)
+        run: npm run lint:rules
+
+      - name: Verify no legacy public HTML/SVG artifacts exist
+        run: |
+          if [ -e public/assets/aistudio/index_2d5d3030.html ] || [ -e public/og-share-card.svg ]; then
+            echo "ERROR: Legacy public artifacts detected in public/"
+            exit 1
+          fi
+
+      - name: Run unit, security, backend, SEO, 3D & 12-step ERP contract suites
+        run: npm test
+
+      - name: Dependency vulnerability check (non-secret output)
+        run: npm audit --audit-level=high || true
+
+      - name: Build production bundle
+        run: npm run build
+
+  firestore-rules-emulator:
+    name: Real Firebase Firestore Emulator Rules Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (required by Firebase Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Firebase CLI
+        run: npm install --no-save firebase-tools
+
+      - name: Execute real Firestore Security Rules tests in Firebase Emulator
+        run: npx firebase emulators:exec --only firestore --project tem-d-tudo-rules-emulator-test "npm run test:rules:emulator"
