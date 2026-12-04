@@ -58,7 +58,7 @@
       "destination": "/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|og-share-card\\.jpg$).*)",
+      "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|og-share-card\\.jpg$|favicon\\.svg$|favicon-96x96\\.png$|apple-touch-icon\\.png$).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="TEM DE TUDO Auto Peças">
+  <defs>
+    <linearGradient id="tdt-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f2347" />
+      <stop offset="100%" stop-color="#030614" />
+    </linearGradient>
+    <linearGradient id="tdt-orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fb923c" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+  <!-- Rounded industrial badge -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tdt-bg)" stroke="#1e3a6d" stroke-width="2" />
+  <!-- Top precision orange accent bar -->
+  <rect x="10" y="9" width="44" height="5" rx="2.5" fill="url(#tdt-orange)" />
+  <!-- Geometric precision hex framing -->
+  <polygon
+    points="32,17 51,26 51,44 32,54 13,44 13,26"
+    fill="none"
+    stroke="#3b82f6"
+    stroke-opacity="0.38"
+    stroke-width="2"
+  />
+  <!-- Bold high-contrast T monogram for 16x16 tab legibility -->
+  <path
+    d="M17 21 H47 V29 H36.5 V50 H27.5 V29 H17 Z"
+    fill="#ffffff"
+  />
+  <!-- Industrial orange mechanical bolt dot -->
+  <circle cx="48" cy="49" r="4.5" fill="#ea580c" />
+</svg>
