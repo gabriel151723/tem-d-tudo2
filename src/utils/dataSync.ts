@@ -228,13 +228,15 @@ export class ServerBackendCloudAdapter implements CloudPersistenceAdapter {
           throw err;
         }
 
-        // Seamless automatic fallback in browser environments where server Admin SDK lacks IAM
-        // (e.g., AI Studio preview): validate payload locally and commit an atomic Firestore
-        // writeBatch governed by hardened firestore.rules.
+        // Seamless automatic fallback in browser environments where server Admin SDK is not
+        // available (e.g., AI Studio preview or Google Starter Tier deployments): validate
+        // payload locally and commit via the Firebase Web SDK governed by firestore.rules.
         const canUseClientFallback =
           typeof window !== 'undefined' &&
           hasClientFirestoreConfig() &&
-          (err.code === 'PERMISSION_DENIED' || err.code === 'FIREBASE_NOT_CONFIGURED');
+          (err.code === 'PERMISSION_DENIED' ||
+            err.code === 'FIREBASE_NOT_CONFIGURED' ||
+            err.code === 'GATEWAY_UNAVAILABLE');
 
         if (canUseClientFallback) {
           try {

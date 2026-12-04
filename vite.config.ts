@@ -28,55 +28,93 @@ function createDynamicSeoHtmlPlugin(siteOrigin: string): Plugin {
   };
 }
 
-function resolveAppletFirebaseClientConfig(): Record<string, string> | null {
-  const configPath = path.join(rootDir, 'firebase-applet-config.json');
-  if (!fs.existsSync(configPath)) return null;
+function parseClientConfigRecord(
+  raw: Record<string, unknown>
+): Record<string, string> | null {
+  const projectId = typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+  const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+  const appId = typeof raw.appId === 'string' ? raw.appId.trim() : '';
+  if (
+    !projectId ||
+    !apiKey ||
+    !appId ||
+    projectId.startsWith('remixed-') ||
+    apiKey.startsWith('remixed-')
+  ) {
+    return null;
+  }
 
-  try {
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<
-      string,
-      unknown
-    >;
-    const projectId = typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
-    const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
-    const appId = typeof raw.appId === 'string' ? raw.appId.trim() : '';
-    if (
-      !projectId ||
-      !apiKey ||
-      !appId ||
-      projectId.startsWith('remixed-') ||
-      apiKey.startsWith('remixed-')
-    ) {
-      return null;
+  const result: Record<string, string> = {
+    projectId,
+    apiKey,
+    appId,
+  };
+  for (const key of [
+    'authDomain',
+    'storageBucket',
+    'messagingSenderId',
+    'firestoreDatabaseId',
+  ] as const) {
+    const val = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
+    if (val && !val.startsWith('remixed-')) {
+      result[key] = val;
     }
+  }
+  return result;
+}
 
-    const result: Record<string, string> = {
+function resolveAppletFirebaseClientConfig(
+  env: Record<string, string | undefined>
+): Record<string, string> | null {
+  const configPath = path.join(rootDir, 'firebase-applet-config.json');
+  if (fs.existsSync(configPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      const parsed = parseClientConfigRecord(raw);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to env vars
+    }
+  }
+
+  const webConfigJson = (env.FIREBASE_WEB_CONFIG || '').trim();
+  if (webConfigJson) {
+    try {
+      const raw = JSON.parse(webConfigJson) as Record<string, unknown>;
+      const parsed = parseClientConfigRecord(raw);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to individual env vars
+    }
+  }
+
+  const projectId = (env.FIREBASE_PROJECT_ID || '').trim();
+  const apiKey = (env.FIREBASE_API_KEY || '').trim();
+  const appId = (env.FIREBASE_APP_ID || '').trim();
+  if (projectId && apiKey && appId) {
+    return parseClientConfigRecord({
       projectId,
       apiKey,
       appId,
-    };
-    for (const key of [
-      'authDomain',
-      'storageBucket',
-      'messagingSenderId',
-      'firestoreDatabaseId',
-    ] as const) {
-      const val = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
-      if (val && !val.startsWith('remixed-')) {
-        result[key] = val;
-      }
-    }
-    return result;
-  } catch {
-    return null;
+      authDomain: env.FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
+      storageBucket: env.FIREBASE_STORAGE_BUCKET || '',
+      messagingSenderId: env.FIREBASE_MESSAGING_SENDER_ID || '',
+      firestoreDatabaseId: env.FIREBASE_DATABASE_ID || '',
+    });
   }
+
+  return null;
 }
 
 export default defineConfig(({ command, mode }) => {
   const isBuild = command === 'build';
   const env = loadEnv(mode, rootDir, '');
-  const siteOrigin = resolveBuildTimeSiteOrigin({ ...env, ...process.env });
-  const appletFirebaseConfig = resolveAppletFirebaseClientConfig();
+  const mergedEnv = { ...env, ...process.env };
+  const siteOrigin = resolveBuildTimeSiteOrigin(mergedEnv);
+  const appletFirebaseConfig = resolveAppletFirebaseClientConfig(mergedEnv);
 
   const define: Record<string, string> = {
     'import.meta.env.APPLET_FIREBASE_CONFIG': JSON.stringify(appletFirebaseConfig),

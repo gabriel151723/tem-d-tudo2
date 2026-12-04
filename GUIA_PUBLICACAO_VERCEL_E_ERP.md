@@ -8,15 +8,18 @@ Abaixo estão **apenas** os passos rápidos fora deste chat, para quando você p
 
 ## 1. Na sua conta da Vercel (quando for publicar o site oficial)
 
-Entre no projeto na Vercel → **Settings** → **Environment Variables** e cadastre somente estas variáveis de servidor (não precisa mais de nenhuma variável `VITE_FIREBASE_*`):
+Entre no projeto na Vercel → **Settings** → **Environments** (ou **Environment Variables**) e cadastre:
 
-1. `FIREBASE_PROJECT_ID` — ID do seu projeto Google Cloud / Firebase (o mesmo usado pelo ERP).
-2. `FIREBASE_DATABASE_ID` — Nome do banco Firestore (deixe sem preencher se o seu ERP usa o banco padrão `(default)`).
-3. `FIREBASE_SERVICE_ACCOUNT_JSON` — O conteúdo do arquivo JSON da conta de serviço do Firebase (ou, se preferir, preencha `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` separados).
-4. `APP_URL` — O endereço oficial do seu site (ex.: `https://seusite.com.br`).
-5. `QUOTE_RATE_LIMIT_SALT` — Qualquer frase longa e secreta para proteger contra spam.
+1. `FIREBASE_PROJECT_ID` — ID do projeto Firebase (`amazing-descent-8bvhw`).
+2. `FIREBASE_DATABASE_ID` — Nome do banco Firestore (`ai-studio-mangueirasengenh-32e9732f-8e30-4eaf-bc45-b518026cd7f1`).
+3. `FIREBASE_API_KEY` — Chave Web do aplicativo Firebase (para projetos nível Starter, sem precisar de chave privada).
+4. `FIREBASE_APP_ID` — ID do aplicativo Web Firebase.
+5. `APP_URL` — O endereço oficial do seu site (ex.: `https://seusite.com.br`).
+6. `QUOTE_RATE_LIMIT_SALT` — Qualquer frase longa e secreta para proteger contra spam.
 
-Depois de publicar, abra `https://seu-site/api/health` no navegador: se aparecer `"status": "ok"` e `"firebaseConfigured": true`, o site já está conectado ao banco.
+*(Se no futuro você fizer upgrade do projeto Firebase para o plano Blaze pago, também pode adicionar `FIREBASE_SERVICE_ACCOUNT_JSON` para gravação direta pelo servidor.)*
+
+Depois de salvar, faça um **Redeploy** na aba **Deployments** para o site assumir as variáveis.
 
 ---
 
