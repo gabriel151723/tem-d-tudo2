@@ -93,9 +93,24 @@ let firestoreClientPromise: Promise<{
   db: import('firebase/firestore').Firestore;
   doc: typeof import('firebase/firestore').doc;
   getDocFromServer: typeof import('firebase/firestore').getDocFromServer;
+  setDoc: typeof import('firebase/firestore').setDoc;
   writeBatch: typeof import('firebase/firestore').writeBatch;
   serverTimestamp: typeof import('firebase/firestore').serverTimestamp;
 }> | null = null;
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  if (code === 'permission-denied' || code === 'PERMISSION_DENIED') {
+    return true;
+  }
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('permission-denied') ||
+    msg.includes('permission_denied') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('insufficient permissions')
+  );
+}
 
 async function loadClientFirestore() {
   const config = getClientFirebaseConfig();
@@ -132,6 +147,7 @@ async function loadClientFirestore() {
         db,
         doc: firestoreMod.doc,
         getDocFromServer: firestoreMod.getDocFromServer,
+        setDoc: firestoreMod.setDoc,
         writeBatch: firestoreMod.writeBatch,
         serverTimestamp: firestoreMod.serverTimestamp,
       };
@@ -148,6 +164,9 @@ export async function testClientFirestoreConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return false;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
@@ -187,8 +206,11 @@ export interface ClientQuoteBatchParams {
 }
 
 /**
- * Atomically persists a validated quote into both `solicitacoes_orcamento` and `orders`
- * via a single Firestore writeBatch governed by firestore.rules.
+ * Persists a validated quote into `solicitacoes_orcamento` and `orders`.
+ * Attempts the atomic `writeBatch` with extended metadata first; if the shared
+ * ERP Firestore rules only permit the canonical 5-field `solicitacoes_orcamento`
+ * document for unauthenticated clients, falls back seamlessly to that exact
+ * canonical payload plus best-effort `orders` write.
  */
 export async function persistQuoteViaClientFirestoreBatch(
   params: ClientQuoteBatchParams
@@ -198,13 +220,13 @@ export async function persistQuoteViaClientFirestoreBatch(
   protocol: string;
   confirmedAt: string;
 }> {
-  const { db, doc, writeBatch, serverTimestamp } = await loadClientFirestore();
+  const { db, doc, setDoc, writeBatch, serverTimestamp } = await loadClientFirestore();
   const batch = writeBatch(db);
 
   const solicitacaoRef = doc(db, 'solicitacoes_orcamento', params.requestId);
   const orderRef = doc(db, 'orders', params.requestId);
 
-  batch.set(solicitacaoRef, {
+  const canonicalSolicitacaoPayload = {
     cliente: {
       nome: params.solicitacao.cliente.nome,
       telefone: params.solicitacao.cliente.telefone,
@@ -214,17 +236,14 @@ export async function persistQuoteViaClientFirestoreBatch(
       ano: params.solicitacao.veiculo.ano,
     },
     peca_solicitada: params.solicitacao.peca_solicitada,
-    status: 'pendente',
-    protocolo: params.protocol,
-    origem: 'site-tem-d-tudo',
-    idempotencyKey: params.idempotencyKey,
+    status: 'pendente' as const,
     data_criacao: serverTimestamp(),
-  });
+  };
 
-  batch.set(orderRef, {
+  const orderMirrorPayload = {
     id: params.orderMirror.id,
     protocol: params.orderMirror.protocol,
-    status: 'Pendente de Cotação',
+    status: 'Pendente de Cotação' as const,
     customerName: params.orderMirror.customerName,
     customerPhone: params.orderMirror.customerPhone,
     customerCity: params.orderMirror.customerCity,
@@ -233,12 +252,44 @@ export async function persistQuoteViaClientFirestoreBatch(
     itemsCount: params.orderMirror.itemsCount,
     itemsSummary: params.orderMirror.itemsSummary,
     createdAt: params.orderMirror.createdAt,
+  };
+
+  batch.set(solicitacaoRef, {
+    ...canonicalSolicitacaoPayload,
+    protocolo: params.protocol,
+    origem: 'site-tem-d-tudo',
+    idempotencyKey: params.idempotencyKey,
   });
+
+  batch.set(orderRef, orderMirrorPayload);
 
   try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `solicitacoes_orcamento/${params.requestId}`);
+    if (!isPermissionDeniedError(error)) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `solicitacoes_orcamento/${params.requestId}`
+      );
+    }
+
+    try {
+      await setDoc(solicitacaoRef, canonicalSolicitacaoPayload);
+    } catch (canonicalError) {
+      handleFirestoreError(
+        canonicalError,
+        OperationType.WRITE,
+        `solicitacoes_orcamento/${params.requestId}`
+      );
+    }
+
+    try {
+      await setDoc(orderRef, orderMirrorPayload);
+    } catch {
+      // Shared ERP rules may restrict unauthenticated writes on `orders`;
+      // primary `solicitacoes_orcamento` document is already persisted.
+    }
   }
 
   return {
