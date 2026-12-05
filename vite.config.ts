@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { resolveBuildTimeSiteOrigin } from './server/seoConfig';
+import { resolveBuildTimeSiteOrigin } from './server/seoConfig.ts';
 
 const rootDir =
   typeof import.meta.dirname === 'string'
