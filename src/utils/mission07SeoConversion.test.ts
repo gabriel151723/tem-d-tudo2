@@ -236,15 +236,17 @@ test('Missão 07 Conversão & LGPD: CTAs padronizados, Política de Privacidade 
   const privacyCode = fs.readFileSync(path.join(rootDir, 'src/components/PrivacyPolicy.tsx'), 'utf-8');
 
   // Unified primary and secondary CTAs across key paths
-  assert.match(navbarCode, /Solicitar orçamento/);
-  assert.match(navbarCode, /Falar com a equipe/);
-  assert.match(appCode, /SOLICITAR ORÇAMENTO/);
-  assert.match(appCode, /FALAR COM A EQUIPE/);
-  assert.match(catalogCode, /SOLICITAR ORÇAMENTO/);
-  assert.match(catalogCode, /FALAR COM A EQUIPE NO WHATSAPP/);
+  assert.match(navbarCode, /Pedir Orçamento/);
+  assert.match(navbarCode, /WhatsApp/);
+  assert.match(appCode, /Pedir Orçamento Agora/);
+  assert.match(appCode, /Falar no WhatsApp/);
+  assert.match(catalogCode, /Pedir Orçamento Agora/);
+  assert.match(catalogCode, /Enviar resumo agora no WhatsApp/);
 
-  // Section 05 copy must not claim unverified automatic WhatsApp dispatch from ERP
+  // Section copy must not claim unverified automatic WhatsApp dispatch or expose internal ERP/DB jargon
   assert.ok(!appCode.includes('dispara automaticamente os dados da sua peça para o'));
+  assert.ok(!appCode.includes('FullSiteScene3D'));
+  assert.ok(!catalogCode.includes('banco de dados'));
 
   // LGPD Modal + /privacidade route present and grounded in real operation
   assert.match(appCode, /activeRoute === '\/privacidade'/);

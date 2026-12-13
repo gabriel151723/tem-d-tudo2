@@ -104,6 +104,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
     followUpWhatsappUrl: string;
     pecaResumo: string;
     solicitacaoId: string;
+    errorCode?: string;
     errorMessage?: string;
   } | null>(null);
 
@@ -265,7 +266,8 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
     try {
       const outcome = await dataSync.retryPendingQuote(
         lastSubmittedOrder.solicitacaoId,
-        (stage) => setLiveDeliveryStage(stage)
+        (stage) => setLiveDeliveryStage(stage),
+        lastSubmittedOrder.order
       );
       const confirmedInDb =
         outcome.persistedInDatabase === true && outcome.deliveryStage === 'confirmed_db';
@@ -279,6 +281,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         followUpWhatsappUrl: outcome.followUpWhatsappUrl,
         pecaResumo: outcome.pecaSolicitada,
         solicitacaoId: outcome.requestId,
+        errorCode: outcome.errorCode,
         errorMessage: outcome.errorMessage,
       });
 
@@ -297,7 +300,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         setCity('');
         setNotes('');
         setManualName('');
-        onUpdateVehicleInfo({ model: '', year: '', plate: '', chassis: '' });
+        onUpdateVehicleInfo({ model: '', engine: '', year: '', plate: '', chassis: '' });
         onClearCart();
         onToast(`Orçamento ${outcome.protocol} confirmado no banco de dados / ERP!`);
       } else if (outcome.deliveryStage === 'failed') {
@@ -321,9 +324,9 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         });
         setNetworkError(
           outcome.errorMessage ||
-            `Servidor indisponível. O protocolo ${outcome.protocol} continua pendente apenas no navegador (não recebido no ERP).`
+            'Servidor indisponível. Seu pedido continua pendente apenas no navegador (Aguardando código — não recebido no ERP).'
         );
-        onToast(`Pedido ${outcome.protocol} mantido pendente no navegador.`);
+        onToast('Pedido mantido pendente no navegador (Aguardando código).');
       }
     } catch (err) {
       setLiveDeliveryStage('failed');
@@ -381,14 +384,14 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
 
     if (!vehicleInfo.model.trim() || !vehicleInfo.year.trim()) {
       setVehicleError(
-        'Informe obrigatoriamente o Veículo (Marca, Modelo e Motor) e o Ano.'
+        'Informe obrigatoriamente a Marca/Modelo do veículo e o Ano.'
       );
       trackFunnelEvent('quote_submit_error', {
         source: 'quote_dialog_validation',
         channel: 'quote_dialog',
         errorCategory: 'validation_error',
       });
-      onToast('Informe o Modelo/Motor e o Ano do veículo para enviar a cotação.');
+      onToast('Informe a Marca/Modelo e o Ano do veículo para enviar a cotação.');
       document
         .getElementById(!vehicleInfo.model.trim() ? 'vehicle' : 'vehicle-year')
         ?.focus();
@@ -449,6 +452,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         followUpWhatsappUrl: outcome.followUpWhatsappUrl,
         pecaResumo: outcome.pecaSolicitada,
         solicitacaoId: outcome.requestId,
+        errorCode: outcome.errorCode,
         errorMessage: outcome.errorMessage,
       });
 
@@ -467,7 +471,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         setCity('');
         setNotes('');
         setManualName('');
-        onUpdateVehicleInfo({ model: '', year: '', plate: '', chassis: '' });
+        onUpdateVehicleInfo({ model: '', engine: '', year: '', plate: '', chassis: '' });
         onClearCart();
 
         onToast(
@@ -477,7 +481,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         );
       } else if (outcome.deliveryStage === 'server_received') {
         onToast(
-          `Orçamento ${outcome.protocol} recebido pelo servidor; aguardando confirmação completa no banco.`
+          'Orçamento recebido pelo servidor (Aguardando código); aguardando confirmação completa no banco.'
         );
       } else if (outcome.deliveryStage === 'failed') {
         trackFunnelEvent('quote_submit_error', {
@@ -502,9 +506,9 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
         });
         setNetworkError(
           outcome.errorMessage ||
-            `Servidor indisponível: salvamos um rascunho pendente apenas neste navegador (${outcome.protocol}). Ele AINDA NÃO foi recebido no ERP. Tente reenviar ou use o WhatsApp abaixo.`
+            'Servidor indisponível: salvamos um rascunho pendente apenas neste navegador (Aguardando código). Ele AINDA NÃO foi recebido no ERP. Tente reenviar ou use o WhatsApp abaixo.'
         );
-        onToast(`Pedido ${outcome.protocol} pendente no navegador (não recebido no ERP).`);
+        onToast('Pedido pendente no navegador (Aguardando código — não recebido no ERP).');
       }
     } catch (err) {
       setLiveDeliveryStage('failed');
@@ -650,10 +654,10 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                   {isConfirmedDb
                     ? `SOLICITAÇÃO CONFIRMADA NO BANCO (${lastSubmittedOrder.order.protocol})`
                     : isServerReceived
-                      ? `PEDIDO RECEBIDO PELO SERVIDOR (${lastSubmittedOrder.order.protocol}) — CONFIRMAÇÃO PARCIAL`
+                      ? 'PEDIDO RECEBIDO PELO SERVIDOR (Aguardando código) — CONFIRMAÇÃO PARCIAL'
                       : isFailed
-                        ? `FALHA NO ENVIO (${lastSubmittedOrder.order.protocol}) — NÃO RECEBIDO NO ERP`
-                        : `PEDIDO PENDENTE NO NAVEGADOR (${lastSubmittedOrder.order.protocol}) — NÃO RECEBIDO NO ERP`}
+                        ? 'FALHA NO ENVIO (Aguardando código) — NÃO RECEBIDO NO ERP'
+                        : 'PEDIDO PENDENTE NO NAVEGADOR (Aguardando código) — NÃO RECEBIDO NO ERP'}
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
@@ -668,7 +672,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                 ) : isServerReceived ? (
                   <>
                     Olá <strong>{lastSubmittedOrder.order.customer.name}</strong>! O servidor
-                    recebeu sua solicitação ({lastSubmittedOrder.order.protocol}), aguardando
+                    recebeu sua solicitação (protocolo: <strong>Aguardando código</strong>), aguardando
                     confirmação definitiva em todas as coleções do banco.
                   </>
                 ) : isFailed ? (
@@ -681,11 +685,22 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                   <>
                     Olá <strong>{lastSubmittedOrder.order.customer.name}</strong>! Seus dados
                     foram guardados como <strong>rascunho pendente apenas neste navegador</strong>{' '}
-                    (referência local <strong>{lastSubmittedOrder.order.protocol}</strong>) e{' '}
+                    (protocolo: <strong>Aguardando código</strong>) e{' '}
                     <strong>AINDA NÃO foram recebidos no ERP</strong>.
                   </>
                 )}
               </p>
+              {!isConfirmedDb && (lastSubmittedOrder.errorMessage || lastSubmittedOrder.errorCode) && (
+                <div
+                  data-testid="quote-dialog-diagnostic-detail"
+                  className="p-3 rounded bg-black/30 border border-white/15 text-[11px] font-mono text-amber-200 space-y-1 break-words"
+                >
+                  <div className="font-bold text-amber-300">
+                    DIAGNÓSTICO TÉCNICO{lastSubmittedOrder.errorCode ? ` (${lastSubmittedOrder.errorCode})` : ''}:
+                  </div>
+                  {lastSubmittedOrder.errorMessage && <p>{lastSubmittedOrder.errorMessage}</p>}
+                </div>
+              )}
               <p className="text-xs text-slate-200 leading-relaxed">
                 Para enviar os dados formatados diretamente à nossa equipe no WhatsApp{' '}
                 <strong className="text-[#34d399]">{WHATSAPP_DISPLAY}</strong> ou baixar o PDF,
@@ -737,7 +752,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                   <span>
                     {isConfirmedDb
                       ? `Baixar Comprovante PDF (${lastSubmittedOrder.order.protocol})`
-                      : `Baixar Rascunho PDF (${lastSubmittedOrder.order.protocol})`}
+                      : 'Baixar Rascunho PDF (Aguardando código)'}
                   </span>
                 </button>
               </div>
@@ -812,6 +827,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
           {(cart.length > 0 ||
             Boolean(
               vehicleInfo.model.trim() ||
+                (vehicleInfo.engine || '').trim() ||
                 vehicleInfo.year.trim() ||
                 vehicleInfo.plate.trim() ||
                 vehicleInfo.chassis.trim()
@@ -837,7 +853,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 font-mono text-xs">
                 <div className="bg-[#061020] border border-white/10 p-2">
                   <span className="block text-[10px] text-slate-400">MODELO</span>
                   <span
@@ -846,6 +862,17 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                     title={vehicleInfo.model.trim() || 'A informar abaixo'}
                   >
                     {vehicleInfo.model.trim() || 'A informar'}
+                  </span>
+                </div>
+
+                <div className="bg-[#061020] border border-white/10 p-2">
+                  <span className="block text-[10px] text-slate-400">MOTOR</span>
+                  <span
+                    data-testid="cart-vehicle-engine"
+                    className="block text-white font-semibold truncate mt-0.5"
+                    title={(vehicleInfo.engine || '').trim() || 'Opcional'}
+                  >
+                    {(vehicleInfo.engine || '').trim() || 'Opcional'}
                   </span>
                 </div>
 
@@ -869,7 +896,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                   </span>
                 </div>
 
-                <div className="bg-[#061020] border border-white/10 p-2">
+                <div className="bg-[#061020] border border-white/10 p-2 col-span-2 sm:col-span-1">
                   <span className="block text-[10px] text-slate-400">CHASSI / SÉRIE</span>
                   <span
                     data-testid="cart-vehicle-chassis"
@@ -1100,24 +1127,24 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
             </div>
           </div>
 
-          {/* Structured Vehicle Identification (Marca, Modelo, Motor, Ano + Optional Placa, Chassi) */}
+          {/* Structured Vehicle Identification (Marca/Modelo, Motor/Versão, Ano + Optional Placa, Chassi) */}
           <div className="p-4 bg-[#09162b] border border-white/15 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
               <span className="font-mono text-xs text-[#ea580c] font-semibold">
-                VEÍCULO (MARCA, MODELO, MOTOR E ANO) *
+                VEÍCULO OU MÁQUINA *
               </span>
               <span className="font-mono text-[11px] text-slate-400">
-                Marca/Modelo/Motor e Ano obrigatórios
+                Marca/Modelo e Ano obrigatórios
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-              <div className="sm:col-span-8">
+              <div className="sm:col-span-5">
                 <label
                   htmlFor="vehicle"
                   className="block font-mono text-xs text-slate-300 mb-1.5"
                 >
-                  VEÍCULO (MARCA, MODELO E MOTOR) *
+                  MARCA E MODELO *
                 </label>
                 <input
                   id="vehicle"
@@ -1132,12 +1159,33 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                     onUpdateVehicleInfo({ ...vehicleInfo, model: e.target.value });
                     if (vehicleError) setVehicleError('');
                   }}
-                  placeholder="Ex.: Mercedes-Benz Atego 2426 Motor OM 926 / Trator Valtra BH180"
+                  placeholder="Ex.: Scania R450, Hilux, CAT 416E"
                   className="w-full px-3.5 py-2.5 bg-[#0b172b] border border-white/20 text-sm text-white"
                 />
               </div>
 
               <div className="sm:col-span-4">
+                <label
+                  htmlFor="vehicle-engine"
+                  className="block font-mono text-xs text-slate-300 mb-1.5"
+                >
+                  MOTOR / VERSÃO
+                </label>
+                <input
+                  id="vehicle-engine"
+                  name="vehicleEngine"
+                  type="text"
+                  maxLength={120}
+                  value={vehicleInfo.engine || ''}
+                  onChange={(e) =>
+                    onUpdateVehicleInfo({ ...vehicleInfo, engine: e.target.value })
+                  }
+                  placeholder="Ex.: DC13 450cv, 2.8 Diesel"
+                  className="w-full px-3.5 py-2.5 bg-[#0b172b] border border-white/20 text-sm text-white"
+                />
+              </div>
+
+              <div className="sm:col-span-3">
                 <label
                   htmlFor="vehicle-year"
                   className="block font-mono text-xs text-slate-300 mb-1.5"
@@ -1157,7 +1205,7 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
                     onUpdateVehicleInfo({ ...vehicleInfo, year: e.target.value });
                     if (vehicleError) setVehicleError('');
                   }}
-                  placeholder="Ex.: 2021/2022"
+                  placeholder="Ex.: 2022"
                   className="w-full px-3.5 py-2.5 bg-[#0b172b] border border-white/20 text-sm text-white"
                 />
               </div>
@@ -1294,16 +1342,34 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
               type="submit"
               id="submit-order"
               disabled={submitting}
-              className="w-full py-4 px-5 bg-[#10b981] hover:bg-[#34d399] text-[#03251b] font-mono text-xs font-bold tracking-wider inline-flex items-center justify-center gap-2 transition-colors"
+              aria-busy={submitting}
+              className="relative overflow-hidden w-full py-4 px-5 bg-[#10b981] hover:bg-[#34d399] disabled:bg-[#059669] disabled:opacity-95 disabled:cursor-wait text-[#03251b] font-mono text-xs font-bold tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <span>
+              {submitting && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="quote-btn-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="quote-btn-progress pointer-events-none absolute bottom-0 left-0 h-1 w-2/5 rounded-full bg-[#03251b]/45"
+                  />
+                </>
+              )}
+              {submitting ? (
+                <Loader2 className="relative z-10 w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+              ) : null}
+              <span className="relative z-10">
                 {submitting
                   ? liveDeliveryStage === 'server_received'
                     ? 'CONFIRMANDO NO BANCO DE DADOS...'
                     : 'PROCESSANDO E ENVIANDO AO SERVIDOR...'
                   : 'SOLICITAR ORÇAMENTO'}
               </span>
-              <ArrowUpRight className="w-4 h-4" />
+              {!submitting && (
+                <ArrowUpRight className="relative z-10 w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
             </button>
 
             <button
@@ -1311,10 +1377,15 @@ export const QuoteDialog: React.FC<QuoteDialogProps> = ({
               id="export-quote-pdf"
               data-testid="export-quote-pdf-btn"
               disabled={exportingPdf}
+              aria-busy={exportingPdf}
               onClick={handleExportCurrentPdf}
-              className="w-full py-3.5 px-5 bg-[#0f1f38] hover:bg-[#162b4d] border border-[#ea580c]/70 text-white font-mono text-xs font-bold tracking-wider inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3.5 px-5 bg-[#0f1f38] hover:bg-[#162b4d] disabled:opacity-80 disabled:cursor-wait border border-[#ea580c]/70 text-white font-mono text-xs font-bold tracking-wider inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <FileDown className="w-4 h-4 text-[#ea580c]" />
+              {exportingPdf ? (
+                <Loader2 className="w-4 h-4 text-[#ea580c] animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <FileDown className="w-4 h-4 text-[#ea580c] shrink-0" aria-hidden="true" />
+              )}
               <span>
                 {exportingPdf
                   ? 'GERANDO DOCUMENTO PDF...'

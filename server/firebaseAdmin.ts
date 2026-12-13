@@ -15,6 +15,10 @@ import {
   Timestamp,
   getFirestore,
 } from 'firebase-admin/firestore';
+import {
+  formatBatchQuoteCodes,
+  type QuoteItemType,
+} from '../src/utils/catalogLogic';
 
 export const SERVER_FIREBASE_CONFIG_KEYS = [
   'FIREBASE_PROJECT_ID',
@@ -54,40 +58,114 @@ export interface RateLimitCheckResult {
   limitedByKey?: string;
 }
 
+export interface StructuredErpQuoteItem {
+  lineId: string;
+  itemType: QuoteItemType;
+  sku: string;
+  name: string;
+  description?: string;
+  quantity: number;
+  unitPrice: 0;
+  madeToOrder: boolean;
+}
+
+export interface StructuredErpVehicle {
+  summary: string;
+  model: string;
+  engine?: string;
+  year: string;
+  licensePlate?: string;
+  chassis?: string;
+}
+
+export interface PersistQuoteSolicitacaoPayload {
+  id?: string;
+  canonicalId?: string;
+  cliente: {
+    nome: string;
+    telefone: string;
+  };
+  veiculo: {
+    modelo: string;
+    ano: string;
+  };
+  peca_solicitada: string;
+  status: 'pendente';
+  canonicalStatus: 'novo_pedido';
+  protocolo: string;
+  protocol: string;
+  origem: string;
+  origin: 'site_landing';
+  version: 1;
+  segmento?: string;
+  cityState: string;
+  vehicle: StructuredErpVehicle;
+  dados_veiculo: string;
+  modelo: string;
+  motor?: string;
+  ano: string;
+  placa?: string;
+  chassi?: string;
+  items: StructuredErpQuoteItem[];
+  itemsSummary: string;
+  itemsCount: number;
+  idempotencyKey: string;
+  isBatch?: boolean;
+  batchId?: string;
+  batchCode?: string;
+  batchIndex?: number;
+  batchTotal?: number;
+}
+
+export interface PersistQuoteOrderMirrorPayload {
+  id: string;
+  canonicalId: string;
+  protocol: string;
+  status: 'Pendente de Análise';
+  canonicalStatus: 'novo_pedido';
+  origin: 'site_landing';
+  version: 1;
+  segmento?: string;
+  customerName: string;
+  customerPhone: string;
+  customerCity: string;
+  vehicle: string;
+  vehicleInfo: StructuredErpVehicle;
+  notes: string;
+  items: StructuredErpQuoteItem[];
+  itemsCount: number;
+  itemsSummary: string;
+  createdAt: string;
+  isBatch?: boolean;
+  batchId?: string;
+  batchCode?: string;
+  batchIndex?: number;
+  batchTotal?: number;
+}
+
+export interface PersistQuoteAtomicVehicleEntry {
+  solicitacao: PersistQuoteSolicitacaoPayload;
+  orderMirror: PersistQuoteOrderMirrorPayload;
+}
+
 export interface PersistQuoteAtomicParams {
   idempotencyKey: string;
   payloadHash: string;
   requestId: string;
   protocol: string;
   createdAtIso: string;
-  solicitacao: {
-    cliente: {
-      nome: string;
-      telefone: string;
-    };
-    veiculo: {
-      modelo: string;
-      ano: string;
-    };
-    peca_solicitada: string;
-    status: 'pendente';
-    protocolo: string;
-    origem: string;
-    idempotencyKey: string;
-  };
-  orderMirror: {
-    id: string;
-    protocol: string;
-    status: 'Pendente de Cotação';
-    customerName: string;
-    customerPhone: string;
-    customerCity: string;
-    vehicle: string;
-    notes: string;
-    itemsCount: number;
-    itemsSummary: string;
-    createdAt: string;
-  };
+  solicitacao: PersistQuoteSolicitacaoPayload;
+  orderMirror: PersistQuoteOrderMirrorPayload;
+  entries?: PersistQuoteAtomicVehicleEntry[];
+}
+
+export interface PersistQuoteAtomicEntryResult {
+  requestId: string;
+  protocol: string;
+  batchIndex?: number;
+  vehicleSummary: string;
+  itemsSummary: string;
+  pecaSolicitada: string;
 }
 
 export interface PersistQuoteAtomicResult {
@@ -97,6 +175,11 @@ export interface PersistQuoteAtomicResult {
   protocol: string;
   confirmedAt: string;
   collections: readonly ['solicitacoes_orcamento', 'orders'];
+  isBatch?: boolean;
+  batchId?: string;
+  batchCode?: string;
+  batchTotal?: number;
+  entries?: PersistQuoteAtomicEntryResult[];
 }
 
 export interface QuoteBackendRepository {
@@ -228,7 +311,7 @@ export function resolveServerFirebaseConfig(
     credentialSource = 'service_account_json';
   } else if (clientEmail && privateKey) {
     credentialSource = 'client_email_private_key';
-  } else if (!isVercel && Boolean(env.GOOGLE_APPLICATION_CREDENTIALS || localConfig?.projectId)) {
+  } else if (!isVercel && Boolean(env.GOOGLE_APPLICATION_CREDENTIALS)) {
     credentialSource = 'adc';
   } else if (isVercel && Boolean(env.GOOGLE_APPLICATION_CREDENTIALS)) {
     credentialSource = 'adc';
@@ -475,6 +558,10 @@ export class FirestoreAdminQuoteRepository implements QuoteBackendRepository {
   ): Promise<PersistQuoteAtomicResult> {
     const db = getAdminFirestoreInstance(this.env);
     const confirmedAt = new Date().toISOString();
+    const vehicleEntries: PersistQuoteAtomicVehicleEntry[] =
+      Array.isArray(params.entries) && params.entries.length > 0
+        ? params.entries
+        : [{ solicitacao: params.solicitacao, orderMirror: params.orderMirror }];
 
     try {
       return await db.runTransaction(async (tx) => {
@@ -483,6 +570,7 @@ export class FirestoreAdminQuoteRepository implements QuoteBackendRepository {
           .doc(params.idempotencyKey);
         const idempotencySnap = await tx.get(idempotencyRef);
 
+        // Preserve strict idempotency: return original requestId/protocol WITHOUT incrementing counter
         if (idempotencySnap.exists) {
           const existing = idempotencySnap.data() || {};
           const existingRequestId = String(existing.requestId || '');
@@ -493,6 +581,9 @@ export class FirestoreAdminQuoteRepository implements QuoteBackendRepository {
               : confirmedAt;
 
           if (existingRequestId && existingProtocol) {
+            const existingEntries = Array.isArray(existing.entries)
+              ? (existing.entries as PersistQuoteAtomicEntryResult[])
+              : undefined;
             return {
               persisted: true as const,
               deduplicated: true,
@@ -500,58 +591,135 @@ export class FirestoreAdminQuoteRepository implements QuoteBackendRepository {
               protocol: existingProtocol,
               confirmedAt: existingConfirmedAt,
               collections: ['solicitacoes_orcamento', 'orders'] as const,
+              ...(existing.isBatch ? { isBatch: true } : {}),
+              ...(typeof existing.batchId === 'string' ? { batchId: existing.batchId } : {}),
+              ...(typeof existing.batchCode === 'string' ? { batchCode: existing.batchCode } : {}),
+              ...(typeof existing.batchTotal === 'number'
+                ? { batchTotal: existing.batchTotal }
+                : {}),
+              ...(existingEntries ? { entries: existingEntries } : {}),
             };
           }
         }
 
-        const solicitacaoRef = db
-          .collection('solicitacoes_orcamento')
-          .doc(params.requestId);
-        const orderRef = db.collection('orders').doc(params.requestId);
+        // Read & increment shared ERP quote counter atomically ONCE per request (/erp_metadata/quote_counter)
+        const counterRef = db.collection('erp_metadata').doc('quote_counter');
+        const counterSnap = await tx.get(counterRef);
+        const rawLastCode = counterSnap.exists ? Number(counterSnap.data()?.lastCode) : 0;
+        const currentLastCode =
+          Number.isFinite(rawLastCode) && rawLastCode >= 0 ? Math.floor(rawLastCode) : 0;
+        const nextCode = currentLastCode + 1;
 
-        const [solSnap, ordSnap] = await Promise.all([
-          tx.get(solicitacaoRef),
-          tx.get(orderRef),
-        ]);
+        const batchCodes = formatBatchQuoteCodes(nextCode, vehicleEntries.length);
 
-        if (solSnap.exists && ordSnap.exists) {
-          const existingProtocol = String(
-            ordSnap.data()?.protocol || solSnap.data()?.protocolo || params.protocol
-          );
-          tx.set(idempotencyRef, {
-            requestId: params.requestId,
-            protocol: existingProtocol,
-            payloadHash: params.payloadHash,
-            confirmedAt,
-            createdAt: FieldValue.serverTimestamp(),
-            expiresAt: Timestamp.fromMillis(Date.now() + 7 * 24 * 60 * 60 * 1000),
-          });
-          return {
-            persisted: true as const,
-            deduplicated: true,
-            requestId: params.requestId,
-            protocol: existingProtocol,
-            confirmedAt,
-            collections: ['solicitacoes_orcamento', 'orders'] as const,
+        tx.set(
+          counterRef,
+          {
+            lastCode: nextCode,
+            updatedAt: confirmedAt,
+            source: 'site_landing',
+          },
+          { merge: true }
+        );
+
+        const resultEntries: PersistQuoteAtomicEntryResult[] = [];
+
+        for (let i = 0; i < vehicleEntries.length; i++) {
+          const entry = vehicleEntries[i];
+          const codeSlot = batchCodes.entries[i];
+          const docId = codeSlot.requestId;
+          const docProtocol = codeSlot.protocol;
+
+          const batchFields = batchCodes.isBatch
+            ? {
+                isBatch: true as const,
+                batchId: batchCodes.batchId!,
+                batchCode: batchCodes.batchCode!,
+                batchIndex: codeSlot.batchIndex!,
+                batchTotal: batchCodes.batchTotal!,
+              }
+            : {};
+
+          const solicitacaoRef = db.collection('solicitacoes_orcamento').doc(docId);
+          const orderRef = db.collection('orders').doc(docId);
+
+          const solPayload: Record<string, unknown> = {
+            id: docId,
+            canonicalId: docId,
+            cliente: entry.solicitacao.cliente,
+            veiculo: entry.solicitacao.veiculo,
+            peca_solicitada: entry.solicitacao.peca_solicitada,
+            status: 'pendente' as const,
+            canonicalStatus: 'novo_pedido' as const,
+            protocolo: docProtocol,
+            protocol: docProtocol,
+            origem: entry.solicitacao.origem || 'site_landing',
+            origin: 'site_landing' as const,
+            version: 1 as const,
+            ...(entry.solicitacao.segmento ? { segmento: entry.solicitacao.segmento } : {}),
+            cityState: entry.solicitacao.cityState,
+            vehicle: entry.solicitacao.vehicle,
+            dados_veiculo: entry.solicitacao.dados_veiculo,
+            modelo: entry.solicitacao.modelo,
+            ...(entry.solicitacao.motor ? { motor: entry.solicitacao.motor } : {}),
+            ano: entry.solicitacao.ano,
+            ...(entry.solicitacao.placa ? { placa: entry.solicitacao.placa } : {}),
+            ...(entry.solicitacao.chassi ? { chassi: entry.solicitacao.chassi } : {}),
+            items: entry.solicitacao.items,
+            itemsSummary: entry.solicitacao.itemsSummary,
+            itemsCount: entry.solicitacao.itemsCount,
+            idempotencyKey: entry.solicitacao.idempotencyKey,
+            ...batchFields,
+            data_criacao: FieldValue.serverTimestamp(),
           };
+
+          const orderPayload: Record<string, unknown> = {
+            id: docId,
+            canonicalId: docId,
+            protocol: docProtocol,
+            status: 'Pendente de Análise' as const,
+            canonicalStatus: 'novo_pedido' as const,
+            origin: 'site_landing' as const,
+            version: 1 as const,
+            ...(entry.orderMirror.segmento ? { segmento: entry.orderMirror.segmento } : {}),
+            customerName: entry.orderMirror.customerName,
+            customerPhone: entry.orderMirror.customerPhone,
+            customerCity: entry.orderMirror.customerCity,
+            vehicle: entry.orderMirror.vehicle,
+            vehicleInfo: entry.orderMirror.vehicleInfo,
+            notes: entry.orderMirror.notes,
+            items: entry.orderMirror.items,
+            itemsCount: entry.orderMirror.itemsCount,
+            itemsSummary: entry.orderMirror.itemsSummary,
+            createdAt: entry.orderMirror.createdAt,
+            ...batchFields,
+          };
+
+          tx.set(solicitacaoRef, solPayload);
+          tx.set(orderRef, orderPayload);
+
+          resultEntries.push({
+            requestId: docId,
+            protocol: docProtocol,
+            ...(codeSlot.batchIndex !== undefined ? { batchIndex: codeSlot.batchIndex } : {}),
+            vehicleSummary: entry.orderMirror.vehicle,
+            itemsSummary: entry.orderMirror.itemsSummary,
+            pecaSolicitada: entry.solicitacao.peca_solicitada,
+          });
         }
 
-        tx.set(solicitacaoRef, {
-          cliente: params.solicitacao.cliente,
-          veiculo: params.solicitacao.veiculo,
-          peca_solicitada: params.solicitacao.peca_solicitada,
-          status: 'pendente' as const,
-          protocolo: params.solicitacao.protocolo,
-          origem: params.solicitacao.origem,
-          idempotencyKey: params.solicitacao.idempotencyKey,
-          data_criacao: FieldValue.serverTimestamp(),
-        });
-
-        tx.set(orderRef, params.orderMirror);
-
         tx.set(idempotencyRef, {
-          requestId: params.requestId,
-          protocol: params.protocol,
+          requestId: batchCodes.baseId,
+          protocol: batchCodes.baseProtocol,
+          ...(batchCodes.isBatch
+            ? {
+                isBatch: true,
+                batchId: batchCodes.batchId,
+                batchCode: batchCodes.batchCode,
+                batchTotal: batchCodes.batchTotal,
+              }
+            : {}),
+          entries: resultEntries,
           payloadHash: params.payloadHash,
           confirmedAt,
           createdAt: FieldValue.serverTimestamp(),
@@ -561,10 +729,19 @@ export class FirestoreAdminQuoteRepository implements QuoteBackendRepository {
         return {
           persisted: true as const,
           deduplicated: false,
-          requestId: params.requestId,
-          protocol: params.protocol,
+          requestId: batchCodes.baseId,
+          protocol: batchCodes.baseProtocol,
           confirmedAt,
           collections: ['solicitacoes_orcamento', 'orders'] as const,
+          ...(batchCodes.isBatch
+            ? {
+                isBatch: true,
+                batchId: batchCodes.batchId,
+                batchCode: batchCodes.batchCode,
+                batchTotal: batchCodes.batchTotal,
+              }
+            : {}),
+          entries: resultEntries,
         };
       });
     } catch (err) {

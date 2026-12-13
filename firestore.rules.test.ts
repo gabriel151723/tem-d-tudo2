@@ -577,3 +577,168 @@ test('7. Operações administrativas autorizadas do ERP (incluindo documento com
     true
   );
 });
+
+test('8. Envio direto estruturado (ERP) e contador monotônico /erp_metadata/quote_counter (#COT-0001) são validados com rigor', () => {
+  // 8.1 Structured ERP quote create via client Web SDK succeeds with unitPrice === 0
+  const structuredQuoteCreate = {
+    ...VALID_SOLICITACAO_CREATE,
+    protocolo: '#COT-0001',
+    origem: 'site_landing',
+    origin: 'site_landing',
+    cityState: 'Salvador/BA',
+    vehicle: {
+      summary: 'Modelo: Hilux 2.8 Diesel | Ano: 2022',
+      model: 'Hilux 2.8 Diesel',
+      year: '2022',
+      licensePlate: 'ABC1D23',
+    },
+    rawPartsText: VALID_SOLICITACAO_CREATE.peca_solicitada,
+    items: [
+      {
+        lineId: 'line-1',
+        itemType: 'part',
+        sku: 'PC-AV-01',
+        name: 'Bomba de Óleo',
+        description: 'Original diesel',
+        quantity: 1,
+        unitPrice: 0,
+        madeToOrder: false,
+      },
+      {
+        lineId: 'line-2',
+        itemType: 'service',
+        sku: 'SVR-AV-01',
+        name: 'Prensagem de Mangueira 2SN',
+        quantity: 2,
+        unitPrice: 0,
+        madeToOrder: true,
+      },
+    ],
+  };
+
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'create',
+      path: '/solicitacoes_orcamento/COT-0001',
+      auth: null,
+      requestTimeIso: SERVER_TIME_ISO,
+      incomingData: structuredQuoteCreate,
+    }),
+    true
+  );
+
+  // 8.2 Forged non-zero unitPrice or shadow field inside items[0] is blocked on public create
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'create',
+      path: '/solicitacoes_orcamento/COT-0002',
+      auth: null,
+      requestTimeIso: SERVER_TIME_ISO,
+      incomingData: {
+        ...structuredQuoteCreate,
+        items: [{ ...structuredQuoteCreate.items[0], unitPrice: 150 }],
+      },
+    }),
+    false
+  );
+
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'create',
+      path: '/solicitacoes_orcamento/COT-0003',
+      auth: null,
+      requestTimeIso: SERVER_TIME_ISO,
+      incomingData: {
+        ...structuredQuoteCreate,
+        items: [{ ...structuredQuoteCreate.items[0], isAdmin: true }],
+      },
+    }),
+    false
+  );
+
+  // 8.3 /erp_metadata/quote_counter allows single-doc get, create(lastCode=1), and strictly +1 update
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'get',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+    }),
+    true
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'get',
+      path: '/erp_metadata/secrets',
+      auth: null,
+    }),
+    false
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'list',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+    }),
+    false
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'create',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+      incomingData: { lastCode: 1, updatedAt: SERVER_TIME_ISO },
+    }),
+    true
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'create',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+      incomingData: { lastCode: 50, updatedAt: SERVER_TIME_ISO },
+    }),
+    false
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'update',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+      existingData: { lastCode: 7, updatedAt: SERVER_TIME_ISO },
+      incomingData: { lastCode: 8, updatedAt: '2026-11-16T16:05:00.000Z' },
+    }),
+    true
+  );
+  // Decrement, jump, shadow field, or delete are strictly rejected
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'update',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+      existingData: { lastCode: 7, updatedAt: SERVER_TIME_ISO },
+      incomingData: { lastCode: 6, updatedAt: '2026-11-16T16:05:00.000Z' },
+    }),
+    false
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'update',
+      path: '/erp_metadata/quote_counter',
+      auth: null,
+      existingData: { lastCode: 7, updatedAt: SERVER_TIME_ISO },
+      incomingData: { lastCode: 10, updatedAt: '2026-11-16T16:05:00.000Z' },
+    }),
+    false
+  );
+  assert.equal(
+    evaluateFirestoreSecurityRule({
+      operation: 'delete',
+      path: '/erp_metadata/quote_counter',
+      auth: VERIFIED_ADMIN_BY_COLLECTION_AUTH,
+      adminUidsInDb: ADMIN_UIDS_IN_DB,
+      existingData: { lastCode: 7, updatedAt: SERVER_TIME_ISO },
+    }),
+    false
+  );
+});
+

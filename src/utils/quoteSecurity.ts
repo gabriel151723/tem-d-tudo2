@@ -1,4 +1,4 @@
-import { validatePhone } from './catalogLogic';
+import { validatePhone, type QuoteItemType } from './catalogLogic';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'gabriel.gold1709@gmail.com';
 
@@ -77,19 +77,349 @@ export function sanitizePlainText(value: unknown, maxLength: number): string {
     .slice(0, maxLength);
 }
 
-const ALLOWED_ROOT_KEYS = new Set([
+export const ALLOWED_ROOT_KEYS: ReadonlySet<string> = new Set([
   'cliente',
   'veiculo',
   'peca_solicitada',
   'honeypot',
 ]);
-const ALLOWED_CLIENTE_KEYS = new Set(['nome', 'telefone']);
-const ALLOWED_VEICULO_KEYS = new Set(['modelo', 'ano']);
+export const ALLOWED_CLIENTE_KEYS: ReadonlySet<string> = new Set([
+  'nome',
+  'telefone',
+]);
+export const ALLOWED_VEICULO_KEYS: ReadonlySet<string> = new Set([
+  'modelo',
+  'ano',
+]);
+
+export const MAX_BATCH_VEHICLES = 20;
+
+export const ALLOWED_SUBMIT_ROOT_KEYS: ReadonlySet<string> = new Set([
+  'cliente',
+  'veiculo',
+  'peca_solicitada',
+  'honeypot',
+  'idempotencyKey',
+  'requestId',
+  'customerCity',
+  'segmento',
+  'vehicleFormatted',
+  'vehicleDetails',
+  'notes',
+  'items',
+  'vehicles',
+]);
+
+export const ALLOWED_SUBMIT_VEHICLE_ENTRY_KEYS: ReadonlySet<string> = new Set([
+  'veiculo',
+  'vehicleDetails',
+  'vehicleFormatted',
+  'peca_solicitada',
+  'segmento',
+  'notes',
+  'items',
+]);
+
+export const ALLOWED_VEHICLE_DETAILS_KEYS: ReadonlySet<string> = new Set([
+  'model',
+  'engine',
+  'year',
+  'plate',
+  'chassis',
+]);
+
+export const ALLOWED_SUBMIT_ITEM_KEYS: ReadonlySet<string> = new Set([
+  'sku',
+  'name',
+  'quantity',
+  'itemType',
+  'description',
+]);
+
+/**
+ * Explicit denylist of sensitive, privileged, internal ERP, or prototype-pollution keys
+ * that must NEVER be accepted from client requests (matched case-insensitively and
+ * across snake_case/camelCase variants) as defense-in-depth alongside strict allowlists.
+ */
+export const FORBIDDEN_SENSITIVE_FIELDS: ReadonlySet<string> = new Set([
+  // Auth / RBAC privilege escalation
+  'isadmin',
+  'admin',
+  'role',
+  'roles',
+  'permissions',
+  'issuperadmin',
+  'superadmin',
+  'claims',
+  'uid',
+  'emailverified',
+  'token',
+  'auth',
+  // ERP workflow / pricing / internal commercial & server-controlled metadata
+  'status',
+  'canonicalstatus',
+  'canonicalid',
+  'schemaversion',
+  'version',
+  'isbatch',
+  'batchid',
+  'batchcode',
+  'batchindex',
+  'batchtotal',
+  'unitprice',
+  'totalvalue',
+  'valortotal',
+  'precofinal',
+  'frete',
+  'freightcost',
+  'desconto',
+  'discountpercent',
+  'custofornecedor',
+  'margemlucro',
+  'paymentterms',
+  'deliveryleadtime',
+  'stockdeducted',
+  'proposta',
+  'propostaenviadaem',
+  'propostaenviadacanal',
+  'aprovadoem',
+  'approvedat',
+  'proposalsentat',
+  'vendaid',
+  'saleid',
+  'protocolo',
+  'protocol',
+  'origem',
+  'origin',
+  'datacriacao',
+  'createdat',
+  'updatedat',
+  'madetoorder',
+  'lineid',
+  'lastcode',
+  'rawpartstext',
+  'observacoes',
+  // Prototype pollution / JS meta-properties
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+export function isForbiddenSensitiveKey(key: string): boolean {
+  const lower = key.trim().toLowerCase();
+  if (FORBIDDEN_SENSITIVE_FIELDS.has(lower)) {
+    return true;
+  }
+  const compact = lower.replace(/_/g, '');
+  return FORBIDDEN_SENSITIVE_FIELDS.has(compact);
+}
+
+function isStrictPlainObject(val: unknown): val is Record<string, unknown> {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Enforces strict allowlist + explicit sensitive/internal field denylist on an object.
+ * Uses Object.getOwnPropertyNames to also catch non-enumerable or JSON-parsed __proto__ keys.
+ */
+export function assertAllowedObjectKeys(
+  raw: unknown,
+  allowedKeys: ReadonlySet<string>,
+  contextLabel: string
+): Record<string, unknown> {
+  if (!isStrictPlainObject(raw)) {
+    throw new QuoteSecurityError(
+      'SHADOW_FIELD_REJECTED',
+      `Formato inválido em ${contextLabel}.`,
+      422
+    );
+  }
+
+  const ownKeys = Object.getOwnPropertyNames(raw);
+  for (const key of ownKeys) {
+    if (isForbiddenSensitiveKey(key)) {
+      throw new QuoteSecurityError(
+        'SHADOW_FIELD_REJECTED',
+        `Campo sensível ou interno bloqueado em ${contextLabel}: ${key}`,
+        422
+      );
+    }
+    if (!allowedKeys.has(key)) {
+      throw new QuoteSecurityError(
+        'SHADOW_FIELD_REJECTED',
+        `Campo não autorizado em ${contextLabel}: ${key}`,
+        422
+      );
+    }
+  }
+
+  return raw;
+}
+
+/**
+ * Validates the complete shape and keys of a /api/quotes/submit payload (root, cliente,
+ * veiculo, vehicleDetails, and every element of items) to prevent shadow fields and
+ * NoSQL/object injection before any business logic or persistence runs.
+ */
+export function assertValidQuoteSubmissionKeys(
+  raw: unknown
+): Record<string, unknown> {
+  const body = assertAllowedObjectKeys(
+    raw,
+    ALLOWED_SUBMIT_ROOT_KEYS,
+    'solicitação'
+  );
+
+  // Validate optional root scalar fields are strictly strings when provided
+  for (const scalarKey of [
+    'honeypot',
+    'idempotencyKey',
+    'requestId',
+    'customerCity',
+    'segmento',
+    'vehicleFormatted',
+    'notes',
+  ] as const) {
+    const val = body[scalarKey];
+    if (val !== undefined && val !== null && typeof val !== 'string') {
+      throw new QuoteSecurityError(
+        'SHADOW_FIELD_REJECTED',
+        `Tipo inválido no campo ${scalarKey}.`,
+        422
+      );
+    }
+  }
+
+  if (body.cliente !== undefined) {
+    assertAllowedObjectKeys(body.cliente, ALLOWED_CLIENTE_KEYS, 'cliente');
+  }
+
+  if (body.veiculo !== undefined) {
+    assertAllowedObjectKeys(body.veiculo, ALLOWED_VEICULO_KEYS, 'veiculo');
+  }
+
+  if (body.vehicleDetails !== undefined && body.vehicleDetails !== null) {
+    const details = assertAllowedObjectKeys(
+      body.vehicleDetails,
+      ALLOWED_VEHICLE_DETAILS_KEYS,
+      'vehicleDetails'
+    );
+    for (const vKey of Object.getOwnPropertyNames(details)) {
+      const vVal = details[vKey];
+      if (vVal !== undefined && vVal !== null && typeof vVal !== 'string') {
+        throw new QuoteSecurityError(
+          'SHADOW_FIELD_REJECTED',
+          `Tipo inválido em vehicleDetails.${vKey}.`,
+          422
+        );
+      }
+    }
+  }
+
+  if (body.items !== undefined) {
+    if (!Array.isArray(body.items)) {
+      throw new QuoteSecurityError(
+        'SHADOW_FIELD_REJECTED',
+        'Formato inválido em items.',
+        422
+      );
+    }
+    for (let i = 0; i < body.items.length; i++) {
+      assertAllowedObjectKeys(
+        body.items[i],
+        ALLOWED_SUBMIT_ITEM_KEYS,
+        `items[${i}]`
+      );
+    }
+  }
+
+  if (body.vehicles !== undefined) {
+    if (
+      !Array.isArray(body.vehicles) ||
+      body.vehicles.length < 1 ||
+      body.vehicles.length > MAX_BATCH_VEHICLES
+    ) {
+      throw new QuoteSecurityError(
+        'INVALID_VEHICLE_MODEL',
+        `A lista de veículos deve conter entre 1 e ${MAX_BATCH_VEHICLES} veículos.`,
+        422
+      );
+    }
+    for (let vIdx = 0; vIdx < body.vehicles.length; vIdx++) {
+      const entry = assertAllowedObjectKeys(
+        body.vehicles[vIdx],
+        ALLOWED_SUBMIT_VEHICLE_ENTRY_KEYS,
+        `vehicles[${vIdx}]`
+      );
+      if (entry.veiculo !== undefined) {
+        assertAllowedObjectKeys(
+          entry.veiculo,
+          ALLOWED_VEICULO_KEYS,
+          `vehicles[${vIdx}].veiculo`
+        );
+      }
+      for (const scalarKey of [
+        'peca_solicitada',
+        'segmento',
+        'vehicleFormatted',
+        'notes',
+      ] as const) {
+        const val = entry[scalarKey];
+        if (val !== undefined && val !== null && typeof val !== 'string') {
+          throw new QuoteSecurityError(
+            'SHADOW_FIELD_REJECTED',
+            `Tipo inválido em vehicles[${vIdx}].${scalarKey}.`,
+            422
+          );
+        }
+      }
+      if (entry.vehicleDetails !== undefined && entry.vehicleDetails !== null) {
+        const details = assertAllowedObjectKeys(
+          entry.vehicleDetails,
+          ALLOWED_VEHICLE_DETAILS_KEYS,
+          `vehicles[${vIdx}].vehicleDetails`
+        );
+        for (const vKey of Object.getOwnPropertyNames(details)) {
+          const vVal = details[vKey];
+          if (vVal !== undefined && vVal !== null && typeof vVal !== 'string') {
+            throw new QuoteSecurityError(
+              'SHADOW_FIELD_REJECTED',
+              `Tipo inválido em vehicles[${vIdx}].vehicleDetails.${vKey}.`,
+              422
+            );
+          }
+        }
+      }
+      if (entry.items !== undefined) {
+        if (!Array.isArray(entry.items)) {
+          throw new QuoteSecurityError(
+            'SHADOW_FIELD_REJECTED',
+            `Formato inválido em vehicles[${vIdx}].items.`,
+            422
+          );
+        }
+        for (let i = 0; i < entry.items.length; i++) {
+          assertAllowedObjectKeys(
+            entry.items[i],
+            ALLOWED_SUBMIT_ITEM_KEYS,
+            `vehicles[${vIdx}].items[${i}]`
+          );
+        }
+      }
+    }
+  }
+
+  return body;
+}
 
 export function validateAndSanitizeQuoteInput(
   raw: unknown
 ): SanitizedQuotePayload {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isStrictPlainObject(raw)) {
     throw new QuoteSecurityError(
       'SHADOW_FIELD_REJECTED',
       'Formato de requisição inválido.',
@@ -99,7 +429,14 @@ export function validateAndSanitizeQuoteInput(
 
   const input = raw as Record<string, unknown>;
 
-  // 1. Reject Honeypot (Bot trap)
+  // 1. Reject Honeypot (Bot trap) and block non-string honeypot payloads
+  if (input.honeypot !== undefined && typeof input.honeypot !== 'string') {
+    throw new QuoteSecurityError(
+      'SHADOW_FIELD_REJECTED',
+      'Campo honeypot inválido.',
+      422
+    );
+  }
   if (typeof input.honeypot === 'string' && input.honeypot.trim().length > 0) {
     throw new QuoteSecurityError(
       'SPAM_HONEYPOT_TRIGGERED',
@@ -108,22 +445,10 @@ export function validateAndSanitizeQuoteInput(
     );
   }
 
-  // 2. Reject unexpected root shadow fields (e.g., isAdmin, role, status override)
-  for (const key of Object.keys(input)) {
-    if (!ALLOWED_ROOT_KEYS.has(key)) {
-      throw new QuoteSecurityError(
-        'SHADOW_FIELD_REJECTED',
-        `Campo não autorizado na solicitação: ${key}`,
-        422
-      );
-    }
-  }
+  // 2. Reject sensitive/internal and unexpected root shadow fields (e.g., isAdmin, role, status)
+  assertAllowedObjectKeys(input, ALLOWED_ROOT_KEYS, 'solicitação');
 
-  if (
-    !input.cliente ||
-    typeof input.cliente !== 'object' ||
-    Array.isArray(input.cliente)
-  ) {
+  if (!isStrictPlainObject(input.cliente)) {
     throw new QuoteSecurityError(
       'INVALID_CUSTOMER_NAME',
       'Dados do cliente ausentes ou inválidos.',
@@ -131,11 +456,7 @@ export function validateAndSanitizeQuoteInput(
     );
   }
 
-  if (
-    !input.veiculo ||
-    typeof input.veiculo !== 'object' ||
-    Array.isArray(input.veiculo)
-  ) {
+  if (!isStrictPlainObject(input.veiculo)) {
     throw new QuoteSecurityError(
       'INVALID_VEHICLE_MODEL',
       'Dados do veículo ausentes ou inválidos.',
@@ -143,35 +464,60 @@ export function validateAndSanitizeQuoteInput(
     );
   }
 
-  const rawCliente = input.cliente as Record<string, unknown>;
-  const rawVeiculo = input.veiculo as Record<string, unknown>;
+  const rawCliente = assertAllowedObjectKeys(
+    input.cliente,
+    ALLOWED_CLIENTE_KEYS,
+    'cliente'
+  );
+  const rawVeiculo = assertAllowedObjectKeys(
+    input.veiculo,
+    ALLOWED_VEICULO_KEYS,
+    'veiculo'
+  );
 
-  for (const key of Object.keys(rawCliente)) {
-    if (!ALLOWED_CLIENTE_KEYS.has(key)) {
-      throw new QuoteSecurityError(
-        'SHADOW_FIELD_REJECTED',
-        `Campo não autorizado em cliente: ${key}`,
-        422
-      );
-    }
+  // 3. Enforce strict string primitives (blocks NoSQL/object operator payloads like { $gt: "" })
+  if (typeof rawCliente.nome !== 'string') {
+    throw new QuoteSecurityError(
+      'INVALID_CUSTOMER_NAME',
+      'O nome do cliente deve ser um texto válido.',
+      422
+    );
+  }
+  if (typeof rawCliente.telefone !== 'string') {
+    throw new QuoteSecurityError(
+      'INVALID_CUSTOMER_PHONE',
+      'O telefone do cliente deve ser um texto válido.',
+      422
+    );
+  }
+  if (typeof rawVeiculo.modelo !== 'string') {
+    throw new QuoteSecurityError(
+      'INVALID_VEHICLE_MODEL',
+      'O modelo do veículo deve ser um texto válido.',
+      422
+    );
+  }
+  if (typeof rawVeiculo.ano !== 'string') {
+    throw new QuoteSecurityError(
+      'INVALID_VEHICLE_YEAR',
+      'O ano do veículo deve ser um texto válido.',
+      422
+    );
+  }
+  if (typeof input.peca_solicitada !== 'string') {
+    throw new QuoteSecurityError(
+      'INVALID_PART_DESCRIPTION',
+      'A descrição da peça solicitada deve ser um texto válido.',
+      422
+    );
   }
 
-  for (const key of Object.keys(rawVeiculo)) {
-    if (!ALLOWED_VEICULO_KEYS.has(key)) {
-      throw new QuoteSecurityError(
-        'SHADOW_FIELD_REJECTED',
-        `Campo não autorizado em veiculo: ${key}`,
-        422
-      );
-    }
-  }
-
-  // 3. Validate bounds before truncation to catch oversized DoW payloads
-  const rawNomeStr = String(rawCliente.nome ?? '').trim();
-  const rawTelefoneStr = String(rawCliente.telefone ?? '').trim();
-  const rawModeloStr = String(rawVeiculo.modelo ?? '').trim();
-  const rawAnoStr = String(rawVeiculo.ano ?? '').trim();
-  const rawPecaStr = String(input.peca_solicitada ?? '').trim();
+  // 4. Validate bounds before truncation to catch oversized DoW payloads
+  const rawNomeStr = rawCliente.nome.trim();
+  const rawTelefoneStr = rawCliente.telefone.trim();
+  const rawModeloStr = rawVeiculo.modelo.trim();
+  const rawAnoStr = rawVeiculo.ano.trim();
+  const rawPecaStr = input.peca_solicitada.trim();
 
   if (rawNomeStr.length < 2 || rawNomeStr.length > 120) {
     throw new QuoteSecurityError(
@@ -327,23 +673,17 @@ export interface GatewayFetchOptions {
   timeoutMs?: number;
 }
 
-export interface ServerQuoteSubmissionPayload {
-  requestId?: string;
-  idempotencyKey: string;
-  cliente: {
-    nome: string;
-    telefone: string;
-  };
+export interface ServerQuoteVehicleSubmissionPayload {
   veiculo: {
     modelo: string;
     ano: string;
   };
   peca_solicitada: string;
-  honeypot?: string;
-  customerCity?: string;
+  segmento?: string;
   vehicleFormatted?: string;
   vehicleDetails?: {
     model: string;
+    engine?: string;
     year: string;
     plate?: string;
     chassis?: string;
@@ -352,8 +692,54 @@ export interface ServerQuoteSubmissionPayload {
   items?: Array<{
     sku?: string;
     name: string;
+    description?: string;
+    itemType?: QuoteItemType;
     quantity: number;
   }>;
+}
+
+export interface ServerQuoteSubmissionPayload {
+  requestId?: string;
+  idempotencyKey: string;
+  cliente: {
+    nome: string;
+    telefone: string;
+  };
+  veiculo?: {
+    modelo: string;
+    ano: string;
+  };
+  peca_solicitada?: string;
+  honeypot?: string;
+  customerCity?: string;
+  segmento?: string;
+  vehicleFormatted?: string;
+  vehicleDetails?: {
+    model: string;
+    engine?: string;
+    year: string;
+    plate?: string;
+    chassis?: string;
+  };
+  notes?: string;
+  items?: Array<{
+    sku?: string;
+    name: string;
+    description?: string;
+    itemType?: QuoteItemType;
+    quantity: number;
+  }>;
+  vehicles?: ServerQuoteVehicleSubmissionPayload[];
+}
+
+export interface ServerQuoteConfirmedEntry {
+  requestId: string;
+  protocol: string;
+  batchIndex?: number;
+  vehicleSummary: string;
+  itemsSummary: string;
+  pecaSolicitada: string;
+  sanitized: SanitizedQuotePayload;
 }
 
 export interface ServerQuoteSubmissionConfirmed {
@@ -366,6 +752,11 @@ export interface ServerQuoteSubmissionConfirmed {
   confirmedAt: string;
   collections: string[];
   sanitized: SanitizedQuotePayload;
+  isBatch?: boolean;
+  batchId?: string;
+  batchCode?: string;
+  batchTotal?: number;
+  entries?: ServerQuoteConfirmedEntry[];
 }
 
 function resolveFetchImpl(customFetch?: typeof fetch): typeof fetch | null {
@@ -552,13 +943,130 @@ export async function submitQuoteToServerBackend(
   payload: ServerQuoteSubmissionPayload,
   options: GatewayFetchOptions = {}
 ): Promise<ServerQuoteSubmissionConfirmed> {
-  // Fast local check before network roundtrip (server still enforces full validation)
-  validateAndSanitizeQuoteInput({
-    cliente: payload.cliente,
-    veiculo: payload.veiculo,
-    peca_solicitada: payload.peca_solicitada,
-    honeypot: payload.honeypot || '',
-  });
+  // Enforce full allowlist + explicit sensitive/internal field denylist across root,
+  // cliente, veiculo, vehicleDetails, items, and vehicles[] before any network roundtrip
+  assertValidQuoteSubmissionKeys(payload);
+
+  const hasBatchVehicles = Array.isArray(payload.vehicles) && payload.vehicles.length > 0;
+  let cleanPayload: ServerQuoteSubmissionPayload;
+
+  if (hasBatchVehicles) {
+    const cleanVehicles: ServerQuoteVehicleSubmissionPayload[] = payload.vehicles!.map(
+      (entry) => {
+        const sanitizedEntry = validateAndSanitizeQuoteInput({
+          cliente: payload.cliente,
+          veiculo: entry.veiculo,
+          peca_solicitada: entry.peca_solicitada,
+          honeypot: payload.honeypot || '',
+        });
+        return {
+          veiculo: sanitizedEntry.veiculo,
+          peca_solicitada: sanitizedEntry.peca_solicitada,
+          ...(entry.segmento !== undefined ? { segmento: entry.segmento } : {}),
+          ...(entry.vehicleFormatted !== undefined
+            ? { vehicleFormatted: entry.vehicleFormatted }
+            : {}),
+          ...(entry.vehicleDetails !== undefined
+            ? {
+                vehicleDetails: {
+                  model: entry.vehicleDetails.model,
+                  ...(entry.vehicleDetails.engine !== undefined
+                    ? { engine: entry.vehicleDetails.engine }
+                    : {}),
+                  year: entry.vehicleDetails.year,
+                  ...(entry.vehicleDetails.plate !== undefined
+                    ? { plate: entry.vehicleDetails.plate }
+                    : {}),
+                  ...(entry.vehicleDetails.chassis !== undefined
+                    ? { chassis: entry.vehicleDetails.chassis }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
+          ...(entry.items !== undefined
+            ? {
+                items: entry.items.map((item) => ({
+                  ...(item.sku !== undefined ? { sku: item.sku } : {}),
+                  name: item.name,
+                  ...(item.description !== undefined ? { description: item.description } : {}),
+                  ...(item.itemType !== undefined ? { itemType: item.itemType } : {}),
+                  quantity: item.quantity,
+                })),
+              }
+            : {}),
+        };
+      }
+    );
+
+    const sanitizedCustomer = validateAndSanitizeQuoteInput({
+      cliente: payload.cliente,
+      veiculo: cleanVehicles[0].veiculo,
+      peca_solicitada: cleanVehicles[0].peca_solicitada,
+      honeypot: payload.honeypot || '',
+    }).cliente;
+
+    cleanPayload = {
+      idempotencyKey: payload.idempotencyKey,
+      cliente: sanitizedCustomer,
+      honeypot: payload.honeypot || '',
+      ...(payload.requestId !== undefined ? { requestId: payload.requestId } : {}),
+      ...(payload.customerCity !== undefined ? { customerCity: payload.customerCity } : {}),
+      ...(payload.segmento !== undefined ? { segmento: payload.segmento } : {}),
+      vehicles: cleanVehicles,
+    };
+  } else {
+    const sanitizedCore = validateAndSanitizeQuoteInput({
+      cliente: payload.cliente,
+      veiculo: payload.veiculo as { modelo: string; ano: string },
+      peca_solicitada: payload.peca_solicitada as string,
+      honeypot: payload.honeypot || '',
+    });
+
+    // Reconstruct a strictly allowlisted payload so no unexpected keys can ever be serialized
+    cleanPayload = {
+      idempotencyKey: payload.idempotencyKey,
+      cliente: sanitizedCore.cliente,
+      veiculo: sanitizedCore.veiculo,
+      peca_solicitada: sanitizedCore.peca_solicitada,
+      honeypot: payload.honeypot || '',
+      ...(payload.requestId !== undefined ? { requestId: payload.requestId } : {}),
+      ...(payload.customerCity !== undefined ? { customerCity: payload.customerCity } : {}),
+      ...(payload.segmento !== undefined ? { segmento: payload.segmento } : {}),
+      ...(payload.vehicleFormatted !== undefined
+        ? { vehicleFormatted: payload.vehicleFormatted }
+        : {}),
+      ...(payload.vehicleDetails !== undefined
+        ? {
+            vehicleDetails: {
+              model: payload.vehicleDetails.model,
+              ...(payload.vehicleDetails.engine !== undefined
+                ? { engine: payload.vehicleDetails.engine }
+                : {}),
+              year: payload.vehicleDetails.year,
+              ...(payload.vehicleDetails.plate !== undefined
+                ? { plate: payload.vehicleDetails.plate }
+                : {}),
+              ...(payload.vehicleDetails.chassis !== undefined
+                ? { chassis: payload.vehicleDetails.chassis }
+                : {}),
+            },
+          }
+        : {}),
+      ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
+      ...(payload.items !== undefined
+        ? {
+            items: payload.items.map((item) => ({
+              ...(item.sku !== undefined ? { sku: item.sku } : {}),
+              name: item.name,
+              ...(item.description !== undefined ? { description: item.description } : {}),
+              ...(item.itemType !== undefined ? { itemType: item.itemType } : {}),
+              quantity: item.quantity,
+            })),
+          }
+        : {}),
+    };
+  }
 
   const fetchImpl = resolveFetchImpl(options.fetchImpl);
   if (!fetchImpl) {
@@ -580,9 +1088,9 @@ export async function submitQuoteToServerBackend(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'Idempotency-Key': payload.idempotencyKey,
+        'Idempotency-Key': cleanPayload.idempotencyKey,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(cleanPayload),
       signal: controller.signal,
     });
 
@@ -596,6 +1104,11 @@ export async function submitQuoteToServerBackend(
       confirmedAt?: string;
       collections?: string[];
       sanitized?: SanitizedQuotePayload;
+      isBatch?: boolean;
+      batchId?: string;
+      batchCode?: string;
+      batchTotal?: number;
+      entries?: ServerQuoteConfirmedEntry[];
       code?: string;
       error?: string;
       retryAfterSeconds?: number;
@@ -638,6 +1151,13 @@ export async function submitQuoteToServerBackend(
         ? parsedBody.collections
         : ['solicitacoes_orcamento', 'orders'],
       sanitized: parsedBody.sanitized,
+      ...(parsedBody.isBatch ? { isBatch: true } : {}),
+      ...(parsedBody.batchId ? { batchId: parsedBody.batchId } : {}),
+      ...(parsedBody.batchCode ? { batchCode: parsedBody.batchCode } : {}),
+      ...(typeof parsedBody.batchTotal === 'number'
+        ? { batchTotal: parsedBody.batchTotal }
+        : {}),
+      ...(Array.isArray(parsedBody.entries) ? { entries: parsedBody.entries } : {}),
     };
   } catch (err) {
     if (err instanceof QuoteSecurityError) {
@@ -813,13 +1333,20 @@ function isValidOrderRule(data: unknown): boolean {
   ];
   const allowed = [
     'id',
+    'canonicalId',
     'protocol',
     'status',
+    'canonicalStatus',
+    'origin',
+    'version',
+    'segmento',
     'customerName',
     'customerPhone',
     'customerCity',
     'vehicle',
+    'vehicleInfo',
     'notes',
+    'items',
     'itemsCount',
     'itemsSummary',
     'createdAt',
@@ -828,9 +1355,15 @@ function isValidOrderRule(data: unknown): boolean {
     'approvedAt',
     'saleId',
     'updatedAt',
+    'isBatch',
+    'batchId',
+    'batchCode',
+    'batchIndex',
+    'batchTotal',
   ];
   if (!hasAllKeys(data, req) || !hasOnlyKeys(data, allowed)) return false;
   const validStatuses = new Set([
+    'Pendente de Análise',
     'Pendente de Cotação',
     'Em Atendimento',
     'Proposta Enviada',
@@ -840,12 +1373,20 @@ function isValidOrderRule(data: unknown): boolean {
   ]);
   return (
     isValidIdRule(data.id) &&
+    (!('canonicalId' in data) || isValidIdRule(data.canonicalId)) &&
     typeof data.protocol === 'string' &&
     data.protocol.length >= 4 &&
     data.protocol.length <= 40 &&
     typeof data.status === 'string' &&
     data.status.length <= 40 &&
     validStatuses.has(data.status) &&
+    (!('canonicalStatus' in data) ||
+      (typeof data.canonicalStatus === 'string' && data.canonicalStatus.length <= 40)) &&
+    (!('origin' in data) || (typeof data.origin === 'string' && data.origin.length <= 64)) &&
+    (!('version' in data) ||
+      (typeof data.version === 'number' && data.version >= 1 && data.version <= 10)) &&
+    (!('segmento' in data) ||
+      (typeof data.segmento === 'string' && data.segmento.length <= 120)) &&
     typeof data.customerName === 'string' &&
     data.customerName.length >= 2 &&
     data.customerName.length <= 120 &&
@@ -856,9 +1397,13 @@ function isValidOrderRule(data: unknown): boolean {
     data.customerCity.length >= 2 &&
     data.customerCity.length <= 100 &&
     (!('vehicle' in data) ||
-      (typeof data.vehicle === 'string' && data.vehicle.length <= 240)) &&
+      (typeof data.vehicle === 'string' && data.vehicle.length <= 240) ||
+      isValidStructuredVehicleRule(data.vehicle)) &&
+    (!('vehicleInfo' in data) || isValidStructuredVehicleRule(data.vehicleInfo)) &&
     (!('notes' in data) ||
       (typeof data.notes === 'string' && data.notes.length <= 4000)) &&
+    (!('items' in data) ||
+      (Array.isArray(data.items) && data.items.length >= 1 && data.items.length <= 100)) &&
     typeof data.itemsCount === 'number' &&
     data.itemsCount >= 1 &&
     data.itemsCount <= 100 &&
@@ -878,7 +1423,94 @@ function isValidOrderRule(data: unknown): boolean {
       (typeof data.approvedAt === 'string' && data.approvedAt.length <= 64)) &&
     (!('saleId' in data) || isValidIdRule(data.saleId)) &&
     (!('updatedAt' in data) ||
-      (typeof data.updatedAt === 'string' && data.updatedAt.length <= 64))
+      (typeof data.updatedAt === 'string' && data.updatedAt.length <= 64)) &&
+    (!('isBatch' in data) || typeof data.isBatch === 'boolean') &&
+    (!('batchId' in data) || (typeof data.batchId === 'string' && data.batchId.length <= 64)) &&
+    (!('batchCode' in data) || (typeof data.batchCode === 'string' && data.batchCode.length <= 40)) &&
+    (!('batchIndex' in data) ||
+      (typeof data.batchIndex === 'number' && Number.isInteger(data.batchIndex) && data.batchIndex >= 1)) &&
+    (!('batchTotal' in data) ||
+      (typeof data.batchTotal === 'number' && Number.isInteger(data.batchTotal) && data.batchTotal >= 2))
+  );
+}
+
+function isValidStructuredVehicleRule(vehicle: unknown): boolean {
+  if (!isPlainMap(vehicle)) return false;
+  const req = ['summary', 'model', 'year'];
+  const allowed = ['summary', 'model', 'engine', 'year', 'licensePlate', 'chassis'];
+  if (!hasAllKeys(vehicle, req) || !hasOnlyKeys(vehicle, allowed)) return false;
+  return (
+    typeof vehicle.summary === 'string' &&
+    vehicle.summary.length >= 1 &&
+    vehicle.summary.length <= 240 &&
+    typeof vehicle.model === 'string' &&
+    vehicle.model.length >= 1 &&
+    vehicle.model.length <= 160 &&
+    (!('engine' in vehicle) ||
+      (typeof vehicle.engine === 'string' && vehicle.engine.length <= 120)) &&
+    typeof vehicle.year === 'string' &&
+    vehicle.year.length >= 1 &&
+    vehicle.year.length <= 40 &&
+    (!('licensePlate' in vehicle) ||
+      (typeof vehicle.licensePlate === 'string' && vehicle.licensePlate.length <= 20)) &&
+    (!('chassis' in vehicle) ||
+      (typeof vehicle.chassis === 'string' && vehicle.chassis.length <= 40))
+  );
+}
+
+function isValidStructuredQuoteItemCreateRule(item: unknown): boolean {
+  if (!isPlainMap(item)) return false;
+  const req = ['lineId', 'itemType', 'sku', 'name', 'quantity', 'unitPrice', 'madeToOrder'];
+  const allowed = [
+    'lineId',
+    'itemType',
+    'sku',
+    'name',
+    'description',
+    'quantity',
+    'unitPrice',
+    'madeToOrder',
+  ];
+  if (!hasAllKeys(item, req) || !hasOnlyKeys(item, allowed)) return false;
+  return (
+    typeof item.lineId === 'string' &&
+    item.lineId.length >= 1 &&
+    item.lineId.length <= 40 &&
+    typeof item.itemType === 'string' &&
+    item.itemType.length <= 16 &&
+    (item.itemType === 'part' || item.itemType === 'service') &&
+    typeof item.sku === 'string' &&
+    item.sku.length >= 1 &&
+    item.sku.length <= 64 &&
+    typeof item.name === 'string' &&
+    item.name.length >= 2 &&
+    item.name.length <= 200 &&
+    (!('description' in item) ||
+      (typeof item.description === 'string' && item.description.length <= 500)) &&
+    typeof item.quantity === 'number' &&
+    Number.isInteger(item.quantity) &&
+    item.quantity >= 1 &&
+    item.quantity <= 999 &&
+    typeof item.unitPrice === 'number' &&
+    item.unitPrice === 0 &&
+    typeof item.madeToOrder === 'boolean'
+  );
+}
+
+function isValidQuoteCounterRule(data: unknown): boolean {
+  if (!isPlainMap(data)) return false;
+  const req = ['lastCode', 'updatedAt'];
+  const allowed = ['lastCode', 'updatedAt', 'source'];
+  if (!hasAllKeys(data, req) || !hasOnlyKeys(data, allowed)) return false;
+  return (
+    typeof data.lastCode === 'number' &&
+    Number.isInteger(data.lastCode) &&
+    data.lastCode >= 1 &&
+    data.lastCode <= 9999999 &&
+    typeof data.updatedAt === 'string' &&
+    data.updatedAt.length >= 10 &&
+    data.updatedAt.length <= 64 &&
+    (!('source' in data) || (typeof data.source === 'string' && data.source.length <= 64))
   );
 }
 
@@ -886,16 +1518,40 @@ function isValidSolicitacaoOrcamentoRule(data: unknown): boolean {
   if (!isPlainMap(data)) return false;
   const req = ['cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao'];
   const allowed = [
+    'id',
+    'canonicalId',
     'cliente',
     'veiculo',
     'peca_solicitada',
     'status',
+    'canonicalStatus',
     'data_criacao',
     'protocolo',
+    'protocol',
     'proposta',
     'observacoes',
     'origem',
+    'origin',
+    'version',
+    'segmento',
+    'cityState',
+    'vehicle',
+    'dados_veiculo',
+    'modelo',
+    'motor',
+    'ano',
+    'placa',
+    'chassi',
+    'rawPartsText',
+    'items',
+    'itemsSummary',
+    'itemsCount',
     'idempotencyKey',
+    'isBatch',
+    'batchId',
+    'batchCode',
+    'batchIndex',
+    'batchTotal',
     'valor_total',
     'proposta_enviada_em',
     'proposta_enviada_canal',
@@ -930,6 +1586,8 @@ function isValidSolicitacaoOrcamentoRule(data: unknown): boolean {
   const validChannels = new Set(['whatsapp', 'email', 'telefone', 'presencial']);
 
   return (
+    (!('id' in data) || isValidIdRule(data.id)) &&
+    (!('canonicalId' in data) || isValidIdRule(data.canonicalId)) &&
     typeof data.cliente.nome === 'string' &&
     data.cliente.nome.length >= 2 &&
     data.cliente.nome.length <= 120 &&
@@ -949,17 +1607,52 @@ function isValidSolicitacaoOrcamentoRule(data: unknown): boolean {
     data.status.length >= 1 &&
     data.status.length <= 40 &&
     validStatuses.has(data.status) &&
+    (!('canonicalStatus' in data) ||
+      (typeof data.canonicalStatus === 'string' && data.canonicalStatus.length <= 40)) &&
     isTimestampValue(data.data_criacao) &&
     (!('protocolo' in data) ||
       (typeof data.protocolo === 'string' && data.protocolo.length <= 40)) &&
+    (!('protocol' in data) ||
+      (typeof data.protocol === 'string' && data.protocol.length <= 40)) &&
     (!('proposta' in data) ||
       (typeof data.proposta === 'string' && data.proposta.length <= 2000)) &&
     (!('observacoes' in data) ||
       (typeof data.observacoes === 'string' && data.observacoes.length <= 2000)) &&
     (!('origem' in data) ||
       (typeof data.origem === 'string' && data.origem.length <= 64)) &&
+    (!('origin' in data) ||
+      (typeof data.origin === 'string' && data.origin.length <= 64)) &&
+    (!('version' in data) ||
+      (typeof data.version === 'number' && data.version >= 1 && data.version <= 10)) &&
+    (!('segmento' in data) ||
+      (typeof data.segmento === 'string' && data.segmento.length <= 120)) &&
+    (!('cityState' in data) ||
+      (typeof data.cityState === 'string' && data.cityState.length <= 100)) &&
+    (!('vehicle' in data) || isValidStructuredVehicleRule(data.vehicle)) &&
+    (!('dados_veiculo' in data) ||
+      (typeof data.dados_veiculo === 'string' && data.dados_veiculo.length <= 240)) &&
+    (!('modelo' in data) || (typeof data.modelo === 'string' && data.modelo.length <= 160)) &&
+    (!('motor' in data) || (typeof data.motor === 'string' && data.motor.length <= 120)) &&
+    (!('ano' in data) || (typeof data.ano === 'string' && data.ano.length <= 40)) &&
+    (!('placa' in data) || (typeof data.placa === 'string' && data.placa.length <= 20)) &&
+    (!('chassi' in data) || (typeof data.chassi === 'string' && data.chassi.length <= 40)) &&
+    (!('rawPartsText' in data) ||
+      (typeof data.rawPartsText === 'string' && data.rawPartsText.length <= 4000)) &&
+    (!('items' in data) ||
+      (Array.isArray(data.items) && data.items.length >= 1 && data.items.length <= 100)) &&
+    (!('itemsSummary' in data) ||
+      (typeof data.itemsSummary === 'string' && data.itemsSummary.length <= 4000)) &&
+    (!('itemsCount' in data) ||
+      (typeof data.itemsCount === 'number' && data.itemsCount >= 1 && data.itemsCount <= 100)) &&
     (!('idempotencyKey' in data) ||
       (typeof data.idempotencyKey === 'string' && data.idempotencyKey.length <= 128)) &&
+    (!('isBatch' in data) || typeof data.isBatch === 'boolean') &&
+    (!('batchId' in data) || (typeof data.batchId === 'string' && data.batchId.length <= 64)) &&
+    (!('batchCode' in data) || (typeof data.batchCode === 'string' && data.batchCode.length <= 40)) &&
+    (!('batchIndex' in data) ||
+      (typeof data.batchIndex === 'number' && Number.isInteger(data.batchIndex) && data.batchIndex >= 1)) &&
+    (!('batchTotal' in data) ||
+      (typeof data.batchTotal === 'number' && Number.isInteger(data.batchTotal) && data.batchTotal >= 2)) &&
     (!('valor_total' in data) ||
       (typeof data.valor_total === 'number' &&
         data.valor_total >= 0 &&
@@ -1083,7 +1776,8 @@ export function evaluateFirestoreSecurityRule(
         isValidIdRule(docId) &&
         isValidOrderRule(incoming) &&
         incoming.id === docId &&
-        incoming.status === 'Pendente de Cotação' &&
+        (incoming.status === 'Pendente de Análise' ||
+          incoming.status === 'Pendente de Cotação') &&
         !('totalValue' in incoming) &&
         !('proposalSentAt' in incoming) &&
         !('approvedAt' in incoming) &&
@@ -1132,15 +1826,44 @@ export function evaluateFirestoreSecurityRule(
         isValidIdRule(docId) &&
         isValidSolicitacaoOrcamentoRule(incoming) &&
         hasOnlyKeys(incoming, [
+          'id',
+          'canonicalId',
           'cliente',
           'veiculo',
           'peca_solicitada',
           'status',
+          'canonicalStatus',
           'data_criacao',
           'protocolo',
+          'protocol',
           'origem',
+          'origin',
+          'version',
+          'segmento',
+          'cityState',
+          'vehicle',
+          'dados_veiculo',
+          'modelo',
+          'motor',
+          'ano',
+          'placa',
+          'chassi',
+          'rawPartsText',
+          'items',
+          'itemsSummary',
+          'itemsCount',
           'idempotencyKey',
+          'isBatch',
+          'batchId',
+          'batchCode',
+          'batchIndex',
+          'batchTotal',
         ]) &&
+        (!('items' in incoming) ||
+          (Array.isArray(incoming.items) &&
+            incoming.items.length >= 1 &&
+            incoming.items.length <= 100 &&
+            isValidStructuredQuoteItemCreateRule(incoming.items[0]))) &&
         incoming.status === 'pendente' &&
         isTimestampValue(incoming.data_criacao) &&
         incoming.data_criacao.iso === requestTimeIso
@@ -1155,6 +1878,10 @@ export function evaluateFirestoreSecurityRule(
         'protocolo',
         'proposta',
         'observacoes',
+        'cityState',
+        'vehicle',
+        'rawPartsText',
+        'items',
         'valor_total',
         'proposta_enviada_em',
         'proposta_enviada_canal',
@@ -1169,6 +1896,7 @@ export function evaluateFirestoreSecurityRule(
         isValidSolicitacaoOrcamentoRule(incoming) &&
         JSON.stringify(incoming.data_criacao) === JSON.stringify(existing.data_criacao) &&
         (!('origem' in existing) || incoming.origem === existing.origem) &&
+        (!('origin' in existing) || incoming.origin === existing.origin) &&
         (!('idempotencyKey' in existing) ||
           incoming.idempotencyKey === existing.idempotencyKey) &&
         existing.status !== 'concluido' &&
@@ -1184,6 +1912,40 @@ export function evaluateFirestoreSecurityRule(
 
   if (collectionName === 'quote_idempotency' || collectionName === 'quote_rate_limits') {
     // Strictly server-only internal collections accessed exclusively via Firebase Admin SDK
+    return false;
+  }
+
+  if (collectionName === 'erp_metadata') {
+    if (req.operation === 'get') {
+      return isValidIdRule(docId) && (docId === 'quote_counter' || admin);
+    }
+    if (req.operation === 'list') {
+      return admin;
+    }
+    if (req.operation === 'create') {
+      return (
+        isValidIdRule(docId) &&
+        isValidQuoteCounterRule(incoming) &&
+        docId === 'quote_counter' &&
+        (admin || (typeof incoming.lastCode === 'number' && incoming.lastCode >= 1))
+      );
+    }
+    if (req.operation === 'update') {
+      const diff = affectedKeysBetween(incoming, existing);
+      return (
+        isValidIdRule(docId) &&
+        isValidQuoteCounterRule(incoming) &&
+        docId === 'quote_counter' &&
+        diff.every((k) => k === 'lastCode' || k === 'updatedAt' || k === 'source') &&
+        (admin ||
+          (typeof existing.lastCode === 'number' &&
+            Number.isInteger(existing.lastCode) &&
+            incoming.lastCode === existing.lastCode + 1))
+      );
+    }
+    if (req.operation === 'delete') {
+      return false;
+    }
     return false;
   }
 

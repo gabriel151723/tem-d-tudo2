@@ -23,15 +23,20 @@ export interface OrderCustomer {
 
 export interface VehicleIdentification {
   model: string;
+  engine?: string;
   year: string;
   plate: string;
   chassis: string;
 }
 
+export type QuoteItemType = 'part' | 'service';
+
 export interface OrderItemPayload {
   id: string;
   sku: string;
   name: string;
+  description?: string;
+  itemType?: QuoteItemType;
   quantity: number;
   manual: boolean;
   demo: boolean;
@@ -55,6 +60,12 @@ export type OrderSyncState =
   | 'confirmed_db'
   | 'synced';
 
+export interface OrderBatchVehicleSnapshot {
+  vehicleInfo: VehicleIdentification;
+  items: OrderItemPayload[];
+  notes?: string;
+}
+
 export interface OrderDraftInput {
   customer: OrderCustomer;
   vehicle: string;
@@ -63,6 +74,7 @@ export interface OrderDraftInput {
   items: OrderItemPayload[];
   vehicleDetails?: VehicleIdentification;
   pecaSolicitada?: string;
+  segmento?: string;
   idempotencyKey?: string;
 }
 
@@ -72,7 +84,17 @@ export interface OrderRecord extends OrderDraftInput {
   createdAt: string;
   updatedAt?: string;
   confirmedAt?: string;
-  status: 'Pendente de Cotação';
+  status: 'Pendente de Análise' | 'Pendente de Cotação';
+  canonicalStatus?: 'novo_pedido';
+  origin?: 'site_landing';
+  version?: 1;
+  schemaVersion?: 2;
+  isBatch?: boolean;
+  batchId?: string;
+  batchCode?: string;
+  batchIndex?: number;
+  batchTotal?: number;
+  batchVehicles?: OrderBatchVehicleSnapshot[];
   cloudState: OrderSyncState;
   deliveryStage?: QuoteDeliveryStage;
   persistedInDatabase?: boolean;
@@ -474,11 +496,12 @@ export function validatePhone(phone: string): boolean {
 
 export function formatVehicleIdentification(info: VehicleIdentification): string {
   const parts: string[] = [];
-  if (info.model?.trim()) parts.push(`Modelo: ${info.model.trim()}`);
-  if (info.year?.trim()) parts.push(`Ano: ${info.year.trim()}`);
-  if (info.plate?.trim()) parts.push(`Placa: ${info.plate.trim().toUpperCase()}`);
-  if (info.chassis?.trim()) parts.push(`Chassi: ${info.chassis.trim().toUpperCase()}`);
-  return parts.join(' | ').slice(0, 240);
+  if (info.model?.trim()) parts.push(info.model.trim());
+  if (info.engine?.trim()) parts.push(`Motor ${info.engine.trim()}`);
+  if (info.year?.trim()) parts.push(`Ano ${info.year.trim()}`);
+  if (info.plate?.trim()) parts.push(`Placa ${info.plate.trim().toUpperCase()}`);
+  if (info.chassis?.trim()) parts.push(`Chassi ${info.chassis.trim().toUpperCase()}`);
+  return parts.join(' · ').slice(0, 240);
 }
 
 export function generateUid(): string {
@@ -505,12 +528,226 @@ export function buildProtocolFromId(
   return `#PED-${year}-${shortCode}`;
 }
 
+export function formatSequentialQuoteCode(sequenceNumber: number): {
+  requestId: string;
+  protocol: string;
+} {
+  const safeNum = Math.max(1, Math.floor(Number(sequenceNumber) || 1));
+  const padded = String(safeNum).padStart(4, '0');
+  return {
+    requestId: `COT-${padded}`,
+    protocol: `#COT-${padded}`,
+  };
+}
+
+export const SEQUENTIAL_QUOTE_CODE_REGEX = /^#?COT-(\d{1,7})(?:-V\d{1,3})?$/i;
+
+export function parseSequentialQuoteNumber(code: unknown): number | null {
+  const raw = String(code ?? '').trim();
+  if (!raw) return null;
+  const match = SEQUENTIAL_QUOTE_CODE_REGEX.exec(raw);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
+}
+
+export interface BatchQuoteCodeEntry {
+  requestId: string;
+  protocol: string;
+  batchIndex?: number;
+}
+
+export interface BatchQuoteCodesResult {
+  isBatch: boolean;
+  baseId: string;
+  baseProtocol: string;
+  batchId?: string;
+  batchCode?: string;
+  batchTotal?: number;
+  entries: BatchQuoteCodeEntry[];
+}
+
+export function formatBatchQuoteCodes(
+  sequenceNumber: number,
+  vehicleCount: number
+): BatchQuoteCodesResult {
+  const count = Math.max(1, Math.floor(Number(vehicleCount) || 1));
+  const { requestId: baseId, protocol: baseProtocol } = formatSequentialQuoteCode(sequenceNumber);
+
+  if (count === 1) {
+    return {
+      isBatch: false,
+      baseId,
+      baseProtocol,
+      entries: [
+        {
+          requestId: baseId,
+          protocol: baseProtocol,
+        },
+      ],
+    };
+  }
+
+  const batchId = baseId;
+  const batchCode = `#${baseId}`;
+  const entries: BatchQuoteCodeEntry[] = [];
+  for (let i = 1; i <= count; i++) {
+    const vehicleRequestId = `${baseId}-V${i}`;
+    entries.push({
+      requestId: vehicleRequestId,
+      protocol: `#${vehicleRequestId}`,
+      batchIndex: i,
+    });
+  }
+
+  return {
+    isBatch: true,
+    baseId,
+    baseProtocol,
+    batchId,
+    batchCode,
+    batchTotal: count,
+    entries,
+  };
+}
+
+export const PENDING_PROTOCOL_LABEL = 'Aguardando código';
+
+export function getDisplayProtocol(protocol: string, isConfirmed: boolean): string {
+  return isConfirmed && String(protocol || '').trim()
+    ? String(protocol).trim()
+    : PENDING_PROTOCOL_LABEL;
+}
+
+export interface StructuredErpQuoteItemPayload {
+  lineId: string;
+  itemType: QuoteItemType;
+  sku: string;
+  name: string;
+  description?: string;
+  quantity: number;
+  unitPrice: 0;
+  madeToOrder: boolean;
+}
+
+export interface StructuredErpVehiclePayload {
+  summary: string;
+  model: string;
+  engine?: string;
+  year: string;
+  licensePlate?: string;
+  chassis?: string;
+}
+
+function cleanErpText(value: unknown, maxLength: number): string {
+  return String(value ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+export function buildStructuredErpQuoteItems(
+  items: Array<{
+    name: string;
+    description?: string;
+    itemType?: QuoteItemType;
+    quantity: number;
+  }>,
+  fallbackDescription: string
+): StructuredErpQuoteItemPayload[] {
+  const structured: StructuredErpQuoteItemPayload[] = [];
+  let partSeq = 0;
+  let serviceSeq = 0;
+
+  for (const item of (items || []).slice(0, 100)) {
+    const cleanName = cleanErpText(item.name, 200);
+    if (cleanName.length < 2) continue;
+    const itemType: QuoteItemType = item.itemType === 'service' ? 'service' : 'part';
+    const cleanDesc = cleanErpText(item.description || '', 500);
+    const quantity = clampQuantity(item.quantity);
+    const lineId = `line-${structured.length + 1}`;
+    let sku: string;
+    if (itemType === 'service') {
+      serviceSeq += 1;
+      sku = `SVR-AV-${String(serviceSeq).padStart(2, '0')}`;
+    } else {
+      partSeq += 1;
+      sku = `PC-AV-${String(partSeq).padStart(2, '0')}`;
+    }
+
+    structured.push({
+      lineId,
+      itemType,
+      sku,
+      name: cleanName,
+      ...(cleanDesc ? { description: cleanDesc } : {}),
+      quantity,
+      unitPrice: 0,
+      madeToOrder: itemType === 'service',
+    });
+  }
+
+  if (structured.length === 0) {
+    const fallbackName = cleanErpText(fallbackDescription || 'Peça sob demanda', 200);
+    structured.push({
+      lineId: 'line-1',
+      itemType: 'part',
+      sku: 'PC-AV-01',
+      name: fallbackName.length >= 2 ? fallbackName : 'Peça sob demanda',
+      quantity: 1,
+      unitPrice: 0,
+      madeToOrder: false,
+    });
+  }
+
+  return structured;
+}
+
+export function buildStructuredErpVehicle(params: {
+  model: string;
+  engine?: string;
+  year: string;
+  plate?: string;
+  chassis?: string;
+  formattedSummary?: string;
+}): StructuredErpVehiclePayload {
+  const model = cleanErpText(params.model, 160) || 'Não informado';
+  const engine = cleanErpText(params.engine || '', 120);
+  const year = cleanErpText(params.year, 40) || 'Não informado';
+  const licensePlate = cleanErpText(params.plate || '', 20).toUpperCase();
+  const chassis = cleanErpText(params.chassis || '', 40).toUpperCase();
+  const fallbackSummary = formatVehicleIdentification({
+    model,
+    engine,
+    year,
+    plate: licensePlate,
+    chassis,
+  });
+  const summary = cleanErpText(params.formattedSummary || fallbackSummary, 240) || fallbackSummary.slice(0, 240);
+
+  return {
+    summary,
+    model,
+    ...(engine ? { engine } : {}),
+    year,
+    ...(licensePlate ? { licensePlate } : {}),
+    ...(chassis ? { chassis } : {}),
+  };
+}
+
 export function computeQuoteFingerprint(params: {
   customerName: string;
   phone: string;
   city?: string;
   vehicleInfo: VehicleIdentification;
-  items: Array<{ sku?: string; name: string; quantity: number }>;
+  items: Array<{
+    sku?: string;
+    name: string;
+    description?: string;
+    itemType?: QuoteItemType;
+    quantity: number;
+  }>;
   notes?: string;
 }): string {
   const normName = normalizeText(params.customerName).trim().replace(/\s+/g, ' ');
@@ -519,6 +756,7 @@ export function computeQuoteFingerprint(params: {
     .trim()
     .replace(/\s+/g, ' ');
   const normModel = normalizeText(params.vehicleInfo.model).trim().replace(/\s+/g, ' ');
+  const normEngine = normalizeText(params.vehicleInfo.engine || '').trim().replace(/\s+/g, ' ');
   const normYear = normalizeText(params.vehicleInfo.year).trim().replace(/\s+/g, ' ');
   const normPlate = normalizeText(params.vehicleInfo.plate).trim().replace(/\s+/g, '');
   const normChassis = normalizeText(params.vehicleInfo.chassis).trim().replace(/\s+/g, '');
@@ -528,7 +766,10 @@ export function computeQuoteFingerprint(params: {
     .map((item) => {
       const name = normalizeText(item.name).trim().replace(/\s+/g, ' ');
       const qty = clampQuantity(item.quantity);
-      return `${name}:${qty}`;
+      const desc = normalizeText(item.description || '').trim().replace(/\s+/g, ' ');
+      const typeTag = item.itemType === 'service' ? ':service' : '';
+      const descTag = desc ? `:${desc}` : '';
+      return `${name}:${qty}${typeTag}${descTag}`;
     })
     .filter((entry) => !entry.startsWith(':'))
     .join('|');
@@ -537,7 +778,7 @@ export function computeQuoteFingerprint(params: {
     normName,
     normPhone,
     normCity,
-    normModel,
+    normEngine ? `${normModel}@${normEngine}` : normModel,
     normYear,
     normPlate,
     normChassis,
@@ -555,8 +796,61 @@ export function computeQuoteFingerprint(params: {
   return `QFP-${hex}-${rawKey.length}`;
 }
 
+export function computeBatchQuoteFingerprint(params: {
+  customerName: string;
+  phone: string;
+  city?: string;
+  vehicles: Array<{
+    vehicleInfo: VehicleIdentification;
+    items: Array<{
+      sku?: string;
+      name: string;
+      description?: string;
+      itemType?: QuoteItemType;
+      quantity: number;
+    }>;
+    notes?: string;
+  }>;
+}): string {
+  if (params.vehicles.length === 1) {
+    return computeQuoteFingerprint({
+      customerName: params.customerName,
+      phone: params.phone,
+      city: params.city,
+      vehicleInfo: params.vehicles[0].vehicleInfo,
+      items: params.vehicles[0].items,
+      notes: params.vehicles[0].notes,
+    });
+  }
+
+  const perVehicleFps = params.vehicles.map((v, idx) =>
+    `${idx + 1}:${computeQuoteFingerprint({
+      customerName: params.customerName,
+      phone: params.phone,
+      city: params.city,
+      vehicleInfo: v.vehicleInfo,
+      items: v.items,
+      notes: v.notes,
+    })}`
+  );
+  const rawKey = `BATCH(${params.vehicles.length})::${perVehicleFps.join('||')}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < rawKey.length; i++) {
+    hash ^= rawKey.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, '0').toUpperCase();
+  return `QBF-${hex}-${rawKey.length}`;
+}
+
 export function buildCanonicalPecaSolicitada(params: {
-  items: Array<{ sku?: string; name: string; quantity: number }>;
+  items: Array<{
+    sku?: string;
+    name: string;
+    description?: string;
+    itemType?: QuoteItemType;
+    quantity: number;
+  }>;
   vehicleInfo: VehicleIdentification;
   city?: string;
   extraNotes?: string;
@@ -565,15 +859,23 @@ export function buildCanonicalPecaSolicitada(params: {
     .map((item) => ({
       sku: String(item.sku || 'SOB-DEMANDA').trim(),
       name: String(item.name || '').trim(),
+      description: String(item.description || '').trim(),
+      itemType: item.itemType === 'service' ? ('service' as const) : ('part' as const),
       quantity: clampQuantity(item.quantity),
     }))
     .filter((item) => item.name.length > 0);
 
+  const formatLine = (item: (typeof validItems)[number]) => {
+    const prefix = item.itemType === 'service' ? '[Serviço] ' : '';
+    const detail = item.description ? ` — ${item.description}` : '';
+    return `${prefix}${item.name}${detail} (Qtd: ${item.quantity})`;
+  };
+
   const itemsText =
     validItems.length === 1
-      ? `${validItems[0].name} (Qtd: ${validItems[0].quantity})`
+      ? formatLine(validItems[0])
       : validItems
-          .map((item, idx) => `${idx + 1}. ${item.name} (Qtd: ${item.quantity})`)
+          .map((item, idx) => `${idx + 1}. ${formatLine(item)}`)
           .join(' | ');
 
   const extraTags = [
@@ -629,7 +931,10 @@ export function createOrderRecord(
     protocol: buildProtocolFromId(cleanId, nowIso),
     createdAt: nowIso,
     updatedAt: nowIso,
-    status: 'Pendente de Cotação',
+    status: 'Pendente de Análise',
+    canonicalStatus: 'novo_pedido',
+    origin: 'site_landing',
+    version: 1,
     cloudState: cloudEnabled ? 'pending' : 'local',
     customer: {
       name: draft.customer.name.trim(),
@@ -641,11 +946,14 @@ export function createOrderRecord(
     rawNotes: draft.rawNotes !== undefined ? draft.rawNotes.trim() : undefined,
     vehicleDetails: draft.vehicleDetails,
     pecaSolicitada: draft.pecaSolicitada?.trim() || draft.notes.trim(),
+    ...(draft.segmento?.trim() ? { segmento: draft.segmento.trim() } : {}),
     idempotencyKey: draft.idempotencyKey,
     items: draft.items.map((item) => ({
       id: String(item.id),
       sku: String(item.sku || 'MANUAL'),
       name: String(item.name).trim(),
+      ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+      ...(item.itemType ? { itemType: item.itemType } : {}),
       quantity: clampQuantity(item.quantity),
       manual: Boolean(item.manual),
       demo: Boolean(item.demo),
@@ -787,6 +1095,53 @@ export function buildFollowUpWhatsAppUrl(
     '',
     `*Peças Solicitadas:*`,
     verticalParts,
+  ].join('\n');
+
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildMultiVehicleFollowUpWhatsAppUrl(
+  params: {
+    batchCode: string;
+    isConfirmed: boolean;
+    nome: string;
+    telefone: string;
+    cidade?: string;
+    vehicles: Array<{
+      protocol: string;
+      veiculo: string;
+      pecasLista: string[];
+    }>;
+  },
+  phone: string = WHATSAPP_NUMBER
+): string {
+  const cleanPhone = phone.replace(/\D/g, '') || WHATSAPP_NUMBER;
+  const displayBatch = getDisplayProtocol(params.batchCode, params.isConfirmed);
+  const cityLine =
+    params.cidade?.trim() &&
+    normalizeText(params.cidade).trim() !== 'atendimento nacional'
+      ? `• *Cidade/UF:* ${params.cidade.trim()}`
+      : '';
+
+  const vehicleBlocks = params.vehicles.map((v, idx) => {
+    const protoSuffix = params.isConfirmed && v.protocol ? ` (${v.protocol})` : '';
+    const veiculoStr = v.veiculo?.trim() || '[Modelo]';
+    const partsBlock = formatPartsAsVerticalList(v.pecasLista);
+    return [
+      `*Veículo ${idx + 1}${protoSuffix}*`,
+      `• *Veículo:* ${veiculoStr}`,
+      partsBlock,
+    ].join('\n');
+  });
+
+  const message = [
+    `Olá, gostaria de acompanhar meu orçamento multi-veículo na *Tem de Tudo Auto Peças e Serviços LTDA*.`,
+    '',
+    `• *Lote no Site:* ${displayBatch} (${params.vehicles.length} veículos)`,
+    `• *Cliente:* ${params.nome} (${params.telefone})`,
+    ...(cityLine ? [cityLine] : []),
+    '',
+    ...vehicleBlocks.flatMap((block, i) => (i > 0 ? ['', block] : [block])),
   ].join('\n');
 
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;

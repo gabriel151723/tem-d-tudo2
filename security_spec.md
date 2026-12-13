@@ -12,29 +12,30 @@
   - Leitura individual (`get`): Permitida apenas ao próprio usuário autenticado (`request.auth.uid == adminId`) ou a um `isAdmin()`.
   - Listagem, criação, atualização e exclusão (`list`, `create`, `update`, `delete`): Restritas exclusivamente a `isAdmin()`, exigindo `isValidId(adminId)`, `isValidAdmin(incoming())` e `incoming().uid == adminId`.
 
-### 1.2 Proteção de PII, Bloqueio de Escrita Pública Direta e Integridade Histórica (`/solicitacoes_orcamento/{solicitacaoId}` e `/orders/{orderId}`)
+### 1.2 Proteção de PII, Criação Validada e Integridade Histórica (`/solicitacoes_orcamento/{solicitacaoId}`, `/orders/{orderId}` e `/erp_metadata/quote_counter`)
 - **Isolamento Total de Leitura (`get` / `list`)**:
   - Visitantes não autenticados e usuários autenticados sem privilégio `isAdmin()` **NÃO PODEM** executar `get` nem `list` em `/solicitacoes_orcamento` ou `/orders`. Isso protege nomes de clientes, números de WhatsApp, cidades, placas, chassis e histórico de cotações.
-- **Bloqueio de Escrita Pública Direta no Firestore (`create`)**:
-  - Visitantes anônimos e usuários comuns **NÃO PODEM** criar documentos diretamente em `/solicitacoes_orcamento` ou `/orders` via SDK/REST do Firestore.
-  - Todo orçamento vindo do site comercial trafega obrigatoriamente por `POST /api/quotes/submit` (Firebase Admin SDK no servidor), que aplica validação estrita, honeypot, rate-limit persistente por IP/telefone e idempotência transacional.
-  - Criação direta via SDK cliente é restrita exclusivamente a `isAdmin()` (operadores autenticados do ERP) com validação completa de schema e timestamp do servidor.
+- **Criação de Orçamentos Estritamente Validada (`create`)**:
+  - Em produção com Service Account (Vercel Blaze), o envio passa prioritariamente por `POST /api/quotes/submit` (Firebase Admin SDK no servidor).
+  - Em ambientes Starter Tier / Preview sem IAM de servidor, o SDK cliente grava diretamente sob validação rigorosa de schema: chaves estritamente permitidas (`hasOnly`), `status == 'pendente'`, `data_criacao == request.time`, `items` limitado a `1..100` com `unitPrice == 0` no elemento inicial, e campos financeiros/ERP bloqueados na criação.
+- **Contador Sequencial Monotônico (`/erp_metadata/quote_counter`)**:
+  - Permite `get` pontual apenas para `docId == 'quote_counter'` (nunca `list`), `create` apenas iniciando em `lastCode == 1` (ou admin), e `update` estritamente monotônico (`incoming().lastCode == existing().lastCode + 1`, afetando apenas `['lastCode', 'updatedAt']`), bloqueando decrementos, saltos, campos fantasmas e exclusões (`allow delete: if false`).
 - **Atualização Restrita a Administradores (`update`) e Contrato ERP de 12 Etapas**:
   - Apenas `isAdmin()` pode atualizar pedidos e solicitações de orçamento.
   - Em `/solicitacoes_orcamento`:
-    - `data_criacao`, `origem` e `idempotencyKey` são imutáveis após a criação.
+    - `data_criacao`, `origem`, `origin` e `idempotencyKey` são imutáveis após a criação.
     - Estados suportados: `['pendente', 'em_atendimento', 'proposta_enviada', 'aprovado', 'concluido', 'cancelado']`.
-    - Campos opcionais do ciclo comercial do ERP: `protocolo`, `proposta`, `observacoes`, `valor_total`, `proposta_enviada_em`, `proposta_enviada_canal` (`whatsapp|email|telefone|presencial`), `aprovado_em`, `venda_id`, `updatedAt`.
+    - Campos opcionais do ciclo comercial do ERP: `protocolo`, `cityState`, `vehicle`, `rawPartsText`, `items`, `proposta`, `observacoes`, `valor_total`, `proposta_enviada_em`, `proposta_enviada_canal` (`whatsapp|email|telefone|presencial`), `aprovado_em`, `venda_id`, `updatedAt`.
     - Bloqueio de estado terminal: registros com `existing().status` em `'concluido'` ou `'cancelado'` não podem sofrer alterações subsequentes via SDK cliente.
   - Em `/orders`:
     - `id`, `protocol`, `createdAt` são imutáveis.
     - Estados suportados: `['Pendente de Cotação', 'Em Atendimento', 'Proposta Enviada', 'Aprovado', 'Concluído', 'Cancelado']`.
     - Bloqueio de estado terminal: registros `'Concluído'` ou `'Cancelado'` são imutáveis.
 - **Proteção Absoluta Contra Exclusão de Histórico (`delete`)**:
-  - `allow delete: if false;` em `/solicitacoes_orcamento/{solicitacaoId}` e `/orders/{orderId}`. Cancelamentos devem ocorrer exclusivamente por transição lógica de status (`'cancelado'` / `'Cancelado'`).
+  - `allow delete: if false;` em `/solicitacoes_orcamento/{solicitacaoId}`, `/orders/{orderId}` e `/erp_metadata/{docId}`. Cancelamentos devem ocorrer exclusivamente por transição lógica de status (`'cancelado'` / `'Cancelado'`).
 
 ### 1.3 Catálogo de Produtos (`/products/{productId}`)
-- **Leitura Pública**: `allow get: if isValidId(productId)` e `allow list: if resource.data.stock >= 0`.
+- **Leitura Pública**: `allow get: if isValidId(productId)` e `allow list: if true`.
 - **Escrita Exclusiva de Administrador**: `create` e `update` exigem `isAdmin()` além de `isValidProduct(incoming())` (com `stock >= 0`, impedindo estoque negativo).
 - **Proteção de Estoque na Exclusão**: `delete` exige `isAdmin() && isValidId(productId) && existing().stock == 0`, impedindo exclusão acidental de itens com saldo em estoque.
 
@@ -42,8 +43,9 @@
 - Apenas `allow get: if testId == 'connection'`. Nenhuma operação de escrita ou listagem é permitida.
 
 ### 1.5 Backend Autoritativo de Orçamentos (`POST /api/quotes/submit`) e Coleções Internas
-- **Execução Exclusiva no Servidor (Firebase Admin SDK)**:
-  - Toda criação definitiva de orçamento pelo site passa por `POST /api/quotes/submit` (serverless function em `api/quotes/submit.ts` na Vercel e rota equivalente no Express `server.ts`), usando `firebase-admin` exclusivamente no servidor. Nenhuma credencial administrativa entra no bundle frontend.
+- **Execução no Servidor (Firebase Admin SDK) com Fallback Seguro no Navegador**:
+  - Em ambientes com credenciais de servidor configuradas, toda criação definitiva passa por `POST /api/quotes/submit` (serverless function em `api/quotes/submit.ts` na Vercel e rota equivalente no Express `server.ts`), usando `firebase-admin` exclusivamente no servidor. Nenhuma credencial privada entra no bundle frontend.
+  - Em ambientes Starter Tier / Preview sem IAM de servidor, a transação atômica no navegador aloca `#COT-0001` em `/erp_metadata/quote_counter` e grava `solicitacoes_orcamento` + `orders` sob as regras do Firestore.
 - **Rate Limiting Persistente e Extração Segura de IP**:
   - Os limites por IP confiável (`x-vercel-forwarded-for`/`x-real-ip` na Vercel ou `socket.remoteAddress`, nunca confiando cegamente em `X-Forwarded-For` enviado pelo cliente) e por telefone normalizado são persistidos transacionalmente em `/quote_rate_limits/{bucketKey}` usando hashes SHA-256 com salt (`QUOTE_RATE_LIMIT_SALT`).
 - **Idempotência Persistente e Transação Atômica**:

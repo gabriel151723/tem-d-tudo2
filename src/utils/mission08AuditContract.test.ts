@@ -615,9 +615,12 @@ describe('MISSÃO 08/08 — Auditoria Final: Contrato Integrado de 12 Etapas, Co
       });
 
       const discovered = erp.discoverNewQuote(siteResult.requestId);
+      assert.equal(siteResult.requestId, 'COT-0001');
+      assert.equal(siteResult.protocol, '#COT-0001');
       assert.equal(discovered.solDoc.protocolo, siteResult.protocol);
       assert.equal(discovered.orderDoc.protocol, siteResult.protocol);
-      assert.equal(discovered.solDoc.origem, 'site-tem-d-tudo');
+      assert.equal(discovered.solDoc.origem, 'site_landing');
+      assert.equal(discovered.solDoc.origin, 'site_landing');
 
       // STEP 4 & 5: Operador prepara a proposta e salva valores sem erro de ponto flutuante
       const lines: ContractProposalLine[] = [
@@ -785,40 +788,90 @@ describe('MISSÃO 08/08 — Auditoria Final: Contrato Integrado de 12 Etapas, Co
     };
     const adminUids = new Set(['erp-operator-01']);
 
-    // Seed two distinct approved quotes in isolated repo
-    for (const id of ['COT-RACE-1', 'COT-RACE-2']) {
+    // Seed two distinct approved quotes in isolated repo (server allocates COT-0001 and COT-0002)
+    const raceIds: string[] = [];
+    for (const seedKey of ['RACE-1', 'RACE-2']) {
       const iso = '2026-11-20T13:00:00.000Z';
-      const protocol = buildProtocolFromId(id, iso);
-      await repo.persistQuoteAtomically({
-        idempotencyKey: `IDEM-${id}`,
+      const protocol = buildProtocolFromId(seedKey, iso);
+      const persisted = await repo.persistQuoteAtomically({
+        idempotencyKey: `IDEM-${seedKey}`,
         payloadHash: 'b'.repeat(64),
-        requestId: id,
+        requestId: seedKey,
         protocol,
         createdAtIso: iso,
         solicitacao: {
-          cliente: { nome: `Cliente ${id}`, telefone: '71988887777' },
+          cliente: { nome: `Cliente ${seedKey}`, telefone: '71988887777' },
           veiculo: { modelo: 'MB Actros', ano: '2023' },
           peca_solicitada: 'Bomba Hidráulica (Qtd: 2)',
           status: 'pendente',
+          canonicalStatus: 'novo_pedido',
           protocolo: protocol,
-          origem: 'site-tem-d-tudo',
-          idempotencyKey: `IDEM-${id}`,
+          protocol,
+          origem: 'site_landing',
+          origin: 'site_landing',
+          version: 1,
+          cityState: 'Salvador / BA',
+          vehicle: {
+            summary: 'MB Actros · Ano 2023',
+            model: 'MB Actros',
+            year: '2023',
+          },
+          dados_veiculo: 'MB Actros · Ano 2023',
+          modelo: 'MB Actros',
+          ano: '2023',
+          itemsSummary: '1. [PC-AV-01] Bomba Hidráulica (Qtd: 2)',
+          itemsCount: 1,
+          items: [
+            {
+              lineId: 'line-1',
+              itemType: 'part',
+              sku: 'PC-AV-01',
+              name: 'Bomba Hidráulica',
+              quantity: 2,
+              unitPrice: 0,
+              madeToOrder: false,
+            },
+          ],
+          idempotencyKey: `IDEM-${seedKey}`,
         },
         orderMirror: {
-          id,
+          id: seedKey,
+          canonicalId: seedKey,
           protocol,
-          status: 'Pendente de Cotação',
-          customerName: `Cliente ${id}`,
+          status: 'Pendente de Análise',
+          canonicalStatus: 'novo_pedido',
+          origin: 'site_landing',
+          version: 1,
+          customerName: `Cliente ${seedKey}`,
           customerPhone: '71988887777',
           customerCity: 'Salvador / BA',
-          vehicle: 'MB Actros 2023',
+          vehicle: 'MB Actros · Ano 2023',
+          vehicleInfo: {
+            summary: 'MB Actros · Ano 2023',
+            model: 'MB Actros',
+            year: '2023',
+          },
           notes: 'Bomba',
+          items: [
+            {
+              lineId: 'line-1',
+              itemType: 'part',
+              sku: 'PC-AV-01',
+              name: 'Bomba Hidráulica',
+              quantity: 2,
+              unitPrice: 0,
+              madeToOrder: false,
+            },
+          ],
           itemsCount: 1,
-          itemsSummary: '1. [BMB-01] Bomba Hidráulica (Qtd: 2)',
+          itemsSummary: '1. [PC-AV-01] Bomba Hidráulica (Qtd: 2)',
           createdAt: iso,
         },
       });
+      raceIds.push(persisted.requestId);
     }
+
+    assert.deepEqual(raceIds, ['COT-0001', 'COT-0002']);
 
     const erp = new IsolatedErpContractHarness(repo, erpAdminAuth, adminUids);
     erp.seedProduct({
@@ -839,7 +892,7 @@ describe('MISSÃO 08/08 — Auditoria Final: Contrato Integrado de 12 Etapas, Co
       unitPriceCents: 100000,
     };
 
-    for (const id of ['COT-RACE-1', 'COT-RACE-2']) {
+    for (const id of raceIds) {
       erp.discoverNewQuote(id);
       erp.prepareAndSaveProposal({
         requestId: id,
@@ -858,7 +911,7 @@ describe('MISSÃO 08/08 — Auditoria Final: Contrato Integrado de 12 Etapas, Co
 
     const results = await Promise.allSettled([
       erp.completeSaleTransactionally({
-        requestId: 'COT-RACE-1',
+        requestId: raceIds[0],
         lines: [line],
         grossTotalCents: 200000,
         discountCents: 0,
@@ -866,7 +919,7 @@ describe('MISSÃO 08/08 — Auditoria Final: Contrato Integrado de 12 Etapas, Co
         completedAt: '2026-11-20T13:08:00.000Z',
       }),
       erp.completeSaleTransactionally({
-        requestId: 'COT-RACE-2',
+        requestId: raceIds[1],
         lines: [line],
         grossTotalCents: 200000,
         discountCents: 0,

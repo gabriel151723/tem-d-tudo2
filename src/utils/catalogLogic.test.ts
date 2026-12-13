@@ -13,6 +13,10 @@ import {
   createOrderRecord,
   buildWhatsAppUrl,
   computeScrollCameraKeyframe,
+  formatVehicleIdentification,
+  parseSequentialQuoteNumber,
+  formatBatchQuoteCodes,
+  buildMultiVehicleFollowUpWhatsAppUrl,
 } from './catalogLogic';
 import {
   buildQuotePdfFilename,
@@ -104,7 +108,7 @@ test('createOrderRecord and buildWhatsAppUrl target +55 71 98397-8870 and format
   );
 
   assert.equal(order.protocol, '#PED-2026-ABC12345');
-  assert.equal(order.status, 'Pendente de Cotação');
+  assert.equal(order.status, 'Pendente de Análise');
   const url = buildWhatsAppUrl(order);
   assert.ok(url.startsWith(`https://wa.me/${WHATSAPP_NUMBER}?text=`));
   assert.ok(decodeURIComponent(url).includes('Oficina Diesel Bahia'));
@@ -141,4 +145,73 @@ test('buildQuotePdfFilename and createDraftPdfPayload generate clean formal PDF 
   assert.equal(draft.items[0].quantity, 3);
   assert.ok(draft.customerName.includes('Cliente'));
 });
+
+test('ERP v2 vehicle engine formatting, sequential code parser, batch numbering, and multi-vehicle WhatsApp URL', () => {
+  assert.equal(
+    formatVehicleIdentification({
+      model: 'Scania R450',
+      engine: 'DC13 450cv',
+      year: '2022',
+      plate: 'abc1d23',
+      chassis: '9bs123',
+    }),
+    'Scania R450 · Motor DC13 450cv · Ano 2022 · Placa ABC1D23 · Chassi 9BS123'
+  );
+
+  // parseSequentialQuoteNumber handles standard and multi-vehicle -V{i} suffixes
+  assert.equal(parseSequentialQuoteNumber('#COT-0042'), 42);
+  assert.equal(parseSequentialQuoteNumber('COT-0042'), 42);
+  assert.equal(parseSequentialQuoteNumber('#COT-0042-V1'), 42);
+  assert.equal(parseSequentialQuoteNumber('COT-0042-V2'), 42);
+  assert.equal(parseSequentialQuoteNumber('#PED-2026-ABC12345'), null);
+
+  // Single vehicle: NO batchId and NO -V1 suffix
+  const single = formatBatchQuoteCodes(7, 1);
+  assert.equal(single.isBatch, false);
+  assert.equal(single.baseId, 'COT-0007');
+  assert.equal(single.batchId, undefined);
+  assert.deepEqual(single.entries, [
+    { requestId: 'COT-0007', protocol: '#COT-0007' },
+  ]);
+
+  // Multi-vehicle (3 vehicles): 1 shared base code + batchId COT-XXXX + -V1..-V3
+  const batch = formatBatchQuoteCodes(42, 3);
+  assert.equal(batch.isBatch, true);
+  assert.equal(batch.baseId, 'COT-0042');
+  assert.equal(batch.batchId, 'COT-0042');
+  assert.equal(batch.batchCode, '#COT-0042');
+  assert.equal(batch.batchTotal, 3);
+  assert.deepEqual(batch.entries, [
+    { requestId: 'COT-0042-V1', protocol: '#COT-0042-V1', batchIndex: 1 },
+    { requestId: 'COT-0042-V2', protocol: '#COT-0042-V2', batchIndex: 2 },
+    { requestId: 'COT-0042-V3', protocol: '#COT-0042-V3', batchIndex: 3 },
+  ]);
+
+  const waUrl = buildMultiVehicleFollowUpWhatsAppUrl({
+    batchCode: '#COT-0042',
+    isConfirmed: true,
+    nome: 'Frota Nordeste',
+    telefone: '(71) 98397-8870',
+    cidade: 'Salvador / BA',
+    vehicles: [
+      {
+        protocol: '#COT-0042-V1',
+        veiculo: 'Scania R450 · Motor DC13 450cv · Ano 2022',
+        pecasLista: ['Kit Embreagem (Qtd: 1)'],
+      },
+      {
+        protocol: '#COT-0042-V2',
+        veiculo: 'Hilux · Motor 2.8 Diesel · Ano 2021',
+        pecasLista: ['Filtro Separador (Qtd: 2)'],
+      },
+    ],
+  });
+  const decodedWa = decodeURIComponent(waUrl.split('?text=')[1]);
+  assert.match(decodedWa, /#COT-0042/);
+  assert.match(decodedWa, /#COT-0042-V1/);
+  assert.match(decodedWa, /#COT-0042-V2/);
+  assert.match(decodedWa, /Scania R450 · Motor DC13 450cv/);
+  assert.match(decodedWa, /Hilux · Motor 2\.8 Diesel/);
+});
+
 

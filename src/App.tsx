@@ -1,137 +1,139 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  Compass,
-  Layers,
-  Grid,
-  Maximize2,
-  FileText,
+  Building2,
   Clock,
-  Truck,
-  Wrench,
-  ShieldCheck,
-  Headset,
+  FileCheck2,
+  MapPin,
   MessageSquare,
+  Phone,
+  ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import {
-  CartItem,
-  OrderRecord,
-  SubsystemId,
   VehicleIdentification,
-  QUOTE_DRAFT_KEY,
   VEHICLE_DRAFT_KEY,
   WHATSAPP_DISPLAY,
   SECONDARY_PHONE_DISPLAY,
-  clampQuantity,
-  formatVehicleIdentification,
   buildDirectQuoteWhatsAppUrl,
-  generateUid,
 } from './utils/catalogLogic';
 import { dataSync } from './utils/dataSync';
 import { trackFunnelEvent } from './utils/conversionAnalytics';
 import { normalizeAppRoute, syncDocumentSeoMetadata } from './utils/seoRuntime';
-import type { SceneTelemetry } from './components/FullSiteScene3D';
+import { getBusinessHoursStatus } from './utils/businessHours';
+import { HERO_MEDIA, QUOTE_SEGMENTS, QuoteSegmentId } from './data/segments';
+import { INSTITUTIONAL_IDENTITY } from './data/institutional';
 import { Navbar } from './components/Navbar';
 import { CatalogSection } from './components/CatalogSection';
+import { ResilientImage } from './components/ResilientImage';
 import { PrivacyPolicyModal, PrivacyPolicyPage } from './components/PrivacyPolicy';
+import { ScrollReveal } from './components/ScrollReveal';
+import { FaqSection, SupportedBrandsStrip } from './components/BrandsAndFaqSection';
+import {
+  InstitutionalClientsSection,
+  InstitutionalPurposeBlock,
+} from './components/InstitutionalClientsSection';
 
-const FullSiteScene3D = lazy(() =>
-  import('./components/FullSiteScene3D').then((mod) => ({
-    default: mod.FullSiteScene3D,
-  }))
-);
+const HOW_IT_WORKS_STEPS = [
+  {
+    number: '01',
+    title: 'Informe o veículo e a peça',
+    description:
+      'Preencha os dados básicos do veículo ou máquina no formulário rápido ou chame nossa equipe no WhatsApp.',
+  },
+  {
+    number: '02',
+    title: 'Nossa equipe confere a aplicação',
+    description:
+      'Validamos referências originais, medidas e compatibilidade para evitar erro e agilizar sua reposição.',
+  },
+  {
+    number: '03',
+    title: 'Orçamento no WhatsApp e envio nacional',
+    description:
+      'Você recebe valores, prazo e frete direto no WhatsApp e enviamos com Nota Fiscal (NF-e) para todo o Brasil.',
+  },
+] as const;
 
-const QuoteDialog = lazy(() =>
-  import('./components/QuoteDialog').then((mod) => ({ default: mod.QuoteDialog }))
-);
+const INSTITUTIONAL_PILLARS = [
+  {
+    icon: Building2,
+    title: 'Frotas e Empresas (PJ)',
+    description:
+      'Atendimento ágil para compras recorrentes, pedidos com vários itens e emissão de Nota Fiscal eletrônica (NF-e).',
+  },
+  {
+    icon: Wrench,
+    title: 'Oficinas e Mecânicos',
+    description:
+      'Conferência técnica por modelo, motor, placa ou chassi para entregar a peça certa e reduzir o tempo de oficina parada.',
+  },
+  {
+    icon: FileCheck2,
+    title: 'Órgãos Públicos e Licitações',
+    description:
+      'Empresa regularizada com documentação e certidões em dia, preparada para cotações institucionais e processos licitatórios.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Procedência e Garantia Legal',
+    description:
+      'Peças de procedência selecionada acompanhadas de Nota Fiscal e garantia legal de 90 dias contra defeitos de fabricação.',
+  },
+] as const;
 
-function Scene3DBackdropFallback() {
-  return (
-    <div
-      className="fixed inset-0 z-0 overflow-hidden pointer-events-none"
-      aria-hidden="true"
-    >
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(ellipse at 72% 36%, rgba(37, 99, 235, 0.16), transparent 52%), radial-gradient(ellipse at 28% 72%, rgba(234, 88, 12, 0.10), transparent 48%), linear-gradient(135deg, #030614 0%, #071226 100%)',
-        }}
-      />
-      <div
-        className="absolute inset-0 opacity-25"
-        style={{
-          backgroundImage:
-            'linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px)',
-          backgroundSize: '64px 64px',
-        }}
-      />
-    </div>
-  );
-}
+const HERO_STAGGER = {
+  hidden: {},
+  visible: {
+    transition: {
+      staggerChildren: 0.08,
+    },
+  },
+};
+
+const HERO_ITEM = {
+  hidden: { opacity: 0, y: 14 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const },
+  },
+};
 
 export default function App() {
-  const [cart, setCart] = useState<CartItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(QUOTE_DRAFT_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        localStorage.removeItem(QUOTE_DRAFT_KEY);
-        return [];
-      }
-      return parsed
-        .filter((x) => x && typeof x === 'object' && x.id && x.name)
-        .slice(0, 100)
-        .map((x) => ({
-          ...x,
-          id: String(x.id),
-          sku: String(x.sku || 'SOB-DEMANDA'),
-          name: String(x.name).trim().slice(0, 180),
-          quantity: clampQuantity(x.quantity),
-        }));
-    } catch {
-      try {
-        localStorage.removeItem(QUOTE_DRAFT_KEY);
-      } catch {
-        // Ignore storage errors
-      }
-      return [];
-    }
-  });
-
   const [activeRoute, setActiveRoute] = useState<'/' | '/privacidade'>(() =>
     typeof window !== 'undefined'
       ? normalizeAppRoute(window.location.pathname)
       : '/'
   );
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [focusManualInModal, setFocusManualInModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectedSegmentId, setSelectedSegmentId] =
+    useState<QuoteSegmentId | null>(null);
+  const [segmentPulseKey, setSegmentPulseKey] = useState(0);
+  const [heroInView, setHeroInView] = useState(true);
+  const [catalogInView, setCatalogInView] = useState(false);
+  const [isFormFieldFocused, setIsFormFieldFocused] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
-  const [accessibilityMode, setAccessibilityMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('mangueiras_a11y_mode') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [footerBusinessHours, setFooterBusinessHours] = useState(() =>
+    getBusinessHoursStatus()
+  );
+
   const [vehicleInfo, setVehicleInfo] = useState<VehicleIdentification>(() => {
     try {
       const raw = localStorage.getItem(VEHICLE_DRAFT_KEY);
-      if (!raw) return { model: '', year: '', plate: '', chassis: '' };
+      if (!raw) return { model: '', engine: '', year: '', plate: '', chassis: '' };
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         localStorage.removeItem(VEHICLE_DRAFT_KEY);
-        return { model: '', year: '', plate: '', chassis: '' };
+        return { model: '', engine: '', year: '', plate: '', chassis: '' };
       }
       return {
         model: String(parsed?.model || '').slice(0, 160),
+        engine: String(parsed?.engine || '').slice(0, 120),
         year: String(parsed?.year || '').slice(0, 40),
         plate: String(parsed?.plate || '').slice(0, 12).toUpperCase(),
         chassis: String(parsed?.chassis || '').slice(0, 40).toUpperCase(),
@@ -142,23 +144,8 @@ export default function App() {
       } catch {
         // Ignore storage errors
       }
-      return { model: '', year: '', plate: '', chassis: '' };
+      return { model: '', engine: '', year: '', plate: '', chassis: '' };
     }
-  });
-
-  // 3D Scene Choreography State
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [focusedSubsystem, setFocusedSubsystem] = useState<SubsystemId>('all');
-  const [explosionOverride, setExplosionOverride] = useState<number | null>(null);
-  const [wireframe, setWireframe] = useState(false);
-  const [manualOrbit, setManualOrbit] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [telemetry, setTelemetry] = useState<SceneTelemetry>({
-    fps: 60,
-    stageLabel: '01. PRESENÇA // CONJUNTO M-02',
-    angleTitle: 'PERSPECTIVA ISOMÉTRICA PRINCIPAL',
-    explosionPct: 5,
-    webglActive: true,
   });
 
   const showToast = useCallback((msg: string) => {
@@ -167,35 +154,10 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMessage) return;
-    const t = window.setTimeout(() => setToastMessage(null), 4000);
+    const t = window.setTimeout(() => setToastMessage(null), 4200);
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
-  // Sync Accessibility Mode (High Contrast + Enlarged Font) with <html> and localStorage
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('a11y-mode', accessibilityMode);
-    root.setAttribute('data-a11y-mode', accessibilityMode ? 'active' : 'default');
-    try {
-      localStorage.setItem('mangueiras_a11y_mode', accessibilityMode ? '1' : '0');
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [accessibilityMode]);
-
-  // Persist quote draft in localStorage (debounced to keep main thread fluid on low-end devices)
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      try {
-        localStorage.setItem(QUOTE_DRAFT_KEY, JSON.stringify(cart));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }, 280);
-    return () => window.clearTimeout(t);
-  }, [cart]);
-
-  // Persist vehicle identification draft in localStorage (debounced to avoid keystroke lag)
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
@@ -207,7 +169,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [vehicleInfo]);
 
-  // Initialize on-demand quote service and listen for browser history navigation
   useEffect(() => {
     dataSync.init();
     const onPopState = () => {
@@ -217,193 +178,149 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Synchronize canonical, Open Graph, Twitter Card and JSON-LD with real published origin & route
   useEffect(() => {
     syncDocumentSeoMetadata(activeRoute);
   }, [activeRoute]);
 
-  // Track continuous window scroll progress (0.0 -> 1.0) throttled via requestAnimationFrame
   useEffect(() => {
+    const timer = window.setInterval(() => {
+      setFooterBusinessHours(getBusinessHoursStatus());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Observe Hero & Quote Form visibility to show/hide Mobile Sticky Conversion Bar cleanly
+  useEffect(() => {
+    if (activeRoute !== '/' || typeof window === 'undefined') return;
+    const heroEl = document.getElementById('inicio');
+    const catalogEl = document.getElementById('catalogo');
+    if (!heroEl || !catalogEl || typeof IntersectionObserver === 'undefined') return;
+
+    const heroObserver = new IntersectionObserver(
+      (entries) => {
+        setHeroInView(entries[0]?.isIntersecting ?? false);
+      },
+      { threshold: 0.05 }
+    );
+
+    const catalogObserver = new IntersectionObserver(
+      (entries) => {
+        setCatalogInView(entries[0]?.isIntersecting ?? false);
+      },
+      { threshold: 0.08 }
+    );
+
+    heroObserver.observe(heroEl);
+    catalogObserver.observe(catalogEl);
+
+    return () => {
+      heroObserver.disconnect();
+      catalogObserver.disconnect();
+    };
+  }, [activeRoute]);
+
+  // Hide mobile sticky bar while user is typing in any input/select/textarea
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isEditable = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    };
+    const handleFocusIn = (e: FocusEvent) => {
+      if (isEditable(e.target)) setIsFormFieldFocused(true);
+    };
+    const handleFocusOut = () => {
+      window.setTimeout(() => {
+        setIsFormFieldFocused(isEditable(document.activeElement));
+      }, 60);
+    };
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  const showMobileStickyBar = !heroInView && !catalogInView && !isFormFieldFocused;
+
+  // Show 'Voltar ao topo' button only after scrolling more than 500px
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
     let rafId = 0;
 
-    const updateScroll = () => {
+    const checkScrollOffset = () => {
       rafId = 0;
-      const docHeight = Math.max(
-        document.documentElement.scrollHeight - window.innerHeight,
-        1
-      );
-      const progress = Math.max(0, Math.min(1, window.scrollY / docHeight));
-      setScrollProgress((prev) =>
-        Math.abs(progress - prev) >= 0.001 ? progress : prev
-      );
-      const shouldShowTop = window.scrollY > 360;
-      setShowBackToTop((prev) => (prev !== shouldShowTop ? shouldShowTop : prev));
+      const y = window.scrollY || window.pageYOffset || 0;
+      setShowBackToTop(y > 500);
     };
 
-    const onScrollOrResize = () => {
-      if (rafId === 0) {
-        rafId = window.requestAnimationFrame(updateScroll);
-      }
+    const handleScroll = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(checkScrollOffset);
     };
 
-    updateScroll();
-    window.addEventListener('scroll', onScrollOrResize, { passive: true });
-    window.addEventListener('resize', onScrollOrResize, { passive: true });
+    checkScrollOffset();
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      window.removeEventListener('scroll', onScrollOrResize);
-      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', handleScroll);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, []);
+  }, [activeRoute]);
 
-  // Scroll-triggered fade-in and slide-up entrance animations for section cards
-  useEffect(() => {
-    const elements = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-reveal-id]')
-    );
-    if (elements.length === 0) return;
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion || typeof IntersectionObserver === 'undefined') {
-      const allRevealed: Record<string, boolean> = {};
-      elements.forEach((el) => {
-        const id = el.dataset.revealId;
-        if (id) allRevealed[id] = true;
-      });
-      setRevealedIds(allRevealed);
-      return;
+  const handleScrollToTop = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setRevealedIds((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (const entry of entries) {
-            if (entry.isIntersecting) {
-              const id = (entry.target as HTMLElement).dataset.revealId;
-              if (id && !next[id]) {
-                next[id] = true;
-                changed = true;
-              }
-              observer.unobserve(entry.target);
-            }
-          }
-          return changed ? next : prev;
-        });
-      },
-      {
-        threshold: 0.14,
-        rootMargin: '0px 0px -48px 0px',
-      }
-    );
-
-    elements.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
   }, []);
 
-  // Keyboard shortcut 'H' to collapse/expand bottom 3D studio dock
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        (e.key === 'h' || e.key === 'H') &&
-        !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName || '')
-      ) {
-        setDockCollapsed((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const handleAddManualItem = (name: string) => {
-    const newItem: CartItem = {
-      id: `manual-${generateUid()}`,
-      sku: 'SOB-DEMANDA',
-      name,
-      oem: '',
-      category: 'Cotação Sob Demanda',
-      system: 'Solicitação Manual',
-      application:
-        formatVehicleIdentification(vehicleInfo) || 'Especificação informada pelo cliente',
-      stock: 1,
-      demo: false,
-      quantity: 1,
-      manual: true,
-    };
-    setCart((prev) => [...prev, newItem]);
-    showToast('Peça incluída na sua lista de cotação.');
-  };
-
-  const handleUpdateCartQuantity = (index: number, quantity: number) => {
-    setCart((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, quantity } : item))
-    );
-  };
-
-  const handleRemoveCartItem = (index: number) => {
-    setCart((prev) => prev.filter((_, idx) => idx !== index));
-  };
-
-  const handleOpenCart = useCallback(() => {
-    setManualOrbit(false);
-    setIsCartOpen(false);
+  const scrollToQuoteForm = useCallback((focusFieldId?: string) => {
     const section = document.getElementById('catalogo');
     if (section) {
       section.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     window.setTimeout(() => {
-      const firstInput =
-        document.querySelector<HTMLInputElement>('#section-customer') ||
-        document.querySelector<HTMLTextAreaElement>('#section-notes');
-      firstInput?.focus({ preventScroll: true });
+      const target =
+        (focusFieldId && document.getElementById(focusFieldId)) ||
+        document.getElementById('section-customer');
+      target?.focus({ preventScroll: true });
     }, 350);
   }, []);
 
-  const handleToggleAccessibility = useCallback(() => {
-    setAccessibilityMode((prev) => {
-      const next = !prev;
-      showToast(
-        next
-          ? 'Modo de Acessibilidade ativado: alto contraste e fonte ampliada.'
-          : 'Modo de Acessibilidade desativado.'
-      );
-      return next;
-    });
-  }, [showToast]);
+  const handleSelectSegmentCard = useCallback(
+    (segmentId: QuoteSegmentId, segmentTitle: string) => {
+      setSelectedSegmentId(segmentId);
+      setSegmentPulseKey((prev) => prev + 1);
+      trackFunnelEvent('quote_cta_click', {
+        source: `segment_card_${segmentId}`,
+        channel: 'navigation',
+        segment: segmentTitle,
+      });
+      scrollToQuoteForm('section-vehicle-model');
+    },
+    [scrollToQuoteForm]
+  );
 
-  const handleExitManualOrbit = useCallback(() => {
-    setManualOrbit(false);
-  }, []);
-
-  const handleTelemetryChange = useCallback((next: SceneTelemetry) => {
-    setTelemetry((prev) => {
-      if (
-        prev.fps === next.fps &&
-        prev.stageLabel === next.stageLabel &&
-        prev.angleTitle === next.angleTitle &&
-        prev.explosionPct === next.explosionPct &&
-        prev.webglActive === next.webglActive
-      ) {
-        return prev;
-      }
-      return next;
-    });
-  }, []);
-
-  const handleSaveOrder = useCallback((order: OrderRecord) => {
-    return dataSync.saveOrder(order);
-  }, []);
-
-  const handleFocusSubsystemFromCatalog = useCallback((sub: SubsystemId) => {
-    setFocusedSubsystem(sub);
-    if (sub === 'all') setExplosionOverride(null);
-  }, []);
+  const handleSelectBrand = useCallback(
+    (brand: string, segmentId: QuoteSegmentId) => {
+      setSelectedSegmentId(segmentId);
+      setSegmentPulseKey((prev) => prev + 1);
+      setVehicleInfo((prev) => ({
+        ...prev,
+        model: prev.model.trim() ? prev.model : `${brand} `,
+      }));
+      trackFunnelEvent('quote_cta_click', {
+        source: `brand_strip_${brand.toLowerCase().replace(/\s+/g, '_')}`,
+        channel: 'navigation',
+        segment: brand,
+      });
+      scrollToQuoteForm('section-vehicle-model');
+    },
+    [scrollToQuoteForm]
+  );
 
   const handleOpenPrivacyModal = useCallback(() => {
     setIsPrivacyOpen(true);
@@ -411,7 +328,6 @@ export default function App() {
 
   const handleNavigateToPrivacyPage = useCallback(() => {
     setIsPrivacyOpen(false);
-    setManualOrbit(false);
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', '/privacidade');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -434,880 +350,543 @@ export default function App() {
     }
   }, []);
 
-  const totalCartItems = cart.reduce((sum, item) => sum + item.quantity, 0);
-
   if (activeRoute === '/privacidade') {
     return <PrivacyPolicyPage onNavigateHome={handleNavigateHome} />;
   }
 
   return (
-    <div
-      className="min-h-screen relative text-slate-100"
-      data-scroll-stage={telemetry.stageLabel}
-      data-explosion-pct={telemetry.explosionPct}
-    >
-      <a
-        href="#catalogo"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-white focus:text-slate-950 font-mono text-xs"
-      >
-        Pular para o formulário de orçamento
-      </a>
-
-      {/* Persistent Full-Site Interactive 3D Canvas (loaded progressively after first paint with immediate CAD backdrop) */}
-      <Suspense fallback={<Scene3DBackdropFallback />}>
-        <FullSiteScene3D
-          scrollProgress={scrollProgress}
-          focusedSubsystem={focusedSubsystem}
-          explosionOverride={explosionOverride}
-          wireframe={wireframe}
-          manualOrbit={manualOrbit}
-          onExitManualOrbit={handleExitManualOrbit}
-          onTelemetryChange={handleTelemetryChange}
-        />
-      </Suspense>
-
-      {/* Top Navigation Bar */}
-      <Navbar
-        cartCount={totalCartItems}
-        onOpenCart={handleOpenCart}
-        accessibilityMode={accessibilityMode}
-        onToggleAccessibility={handleToggleAccessibility}
-      />
-
-      <main className="relative z-10">
-        {/* SECTION 01: PRESENÇA (HERO) */}
-        <section
-          id="presenca"
-          className="min-h-svh pt-20 sm:pt-28 pb-12 sm:pb-16 flex flex-col justify-between relative"
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+        <a
+          href="#catalogo"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-slate-950 focus:text-white text-sm font-medium"
         >
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 w-full my-auto">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
-              {/* Left Column: High-Impact Industrial Proposition */}
-              <div className="liquid-glass lg:col-span-7 space-y-5 sm:space-y-6 border border-white/18 p-5 sm:p-10">
-                <div className="font-mono text-[11px] sm:text-xs text-[#ea580c] tracking-wider leading-relaxed">
-                  TEM DE TUDO AUTO PEÇAS E SERVIÇOS LTDA · DESDE 2024 · TODO O BRASIL
-                </div>
+          Pular para o formulário de orçamento
+        </a>
 
-                <h1 className="font-display text-3xl sm:text-5xl xl:text-6xl font-bold text-white leading-[1.08] sm:leading-[1.06] text-balance">
-                  Peças automotivas para{' '}
-                  <span className="text-[#ea580c]">caminhões, tratores,</span>{' '}
-                  utilitários e linha leve.
-                </h1>
+        {/* Clean Top Navigation */}
+        <Navbar onOpenQuote={() => scrollToQuoteForm('section-customer')} />
 
-                <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-                  Especialistas no fornecimento sob demanda para Linha Diesel,
-                  Pesados e Leves: Ônibus, Caminhões, Tratores, Guindastes,
-                  Embarcações, Motoniveladoras, Máquinas Agrícolas, Pick-ups e
-                  Utilitários. Solicite pelo site ou fale direto no WhatsApp.
-                </p>
+        <main className="flex-1">
+          {/* 1. HERO */}
+          <section
+            id="inicio"
+            className="relative bg-slate-950 text-white overflow-hidden"
+          >
+            {/* Full-bleed Industrial Photography with Subtle Breathing Motion */}
+            <div className="absolute inset-0">
+              <motion.div
+                className="w-full h-full will-change-transform"
+                initial={{ scale: 1 }}
+                animate={{ scale: [1, 1.045, 1] }}
+                transition={{ duration: 24, repeat: Infinity, ease: 'easeInOut' }}
+              >
+                <ResilientImage
+                  src={HERO_MEDIA.image}
+                  alt={HERO_MEDIA.alt}
+                  fallbackTitle={HERO_MEDIA.fallbackTitle}
+                  loading="eager"
+                  fetchPriority="high"
+                  className="w-full h-full object-cover object-center sm:object-right"
+                />
+              </motion.div>
+              <div
+                className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/82 to-slate-950/40"
+                aria-hidden="true"
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-transparent to-slate-950/30 sm:hidden"
+                aria-hidden="true"
+              />
+            </div>
 
-                <div className="pt-1 sm:pt-2 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 sm:gap-3.5">
-                  <a
+            <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16 lg:pt-20 pb-10 sm:pb-12">
+              <motion.div
+                variants={HERO_STAGGER}
+                initial="hidden"
+                animate="visible"
+                className="max-w-2xl space-y-5"
+              >
+                <motion.p variants={HERO_ITEM} className="text-sm font-semibold text-orange-400">
+                  TEM DE TUDO Auto Peças e Serviços
+                  <span className="mx-2 text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-white">Peças Novas &amp; Seminovas</span>
+                </motion.p>
+
+                <motion.h1
+                  variants={HERO_ITEM}
+                  className="font-display text-[2.05rem] sm:text-5xl lg:text-[3.35rem] font-bold text-white leading-[1.08] text-balance"
+                >
+                  Peças para Linha Pesada, Máquinas e Mangueiras Hidráulicas Sob Medida
+                </motion.h1>
+
+                <motion.p
+                  variants={HERO_ITEM}
+                  className="text-base sm:text-lg text-slate-200 max-w-xl leading-relaxed"
+                >
+                  Atendimento para linha nacional, diesel, importados e motores
+                  estacionários — com conferência técnica, retorno direto no
+                  WhatsApp e entrega para todo o Brasil.
+                </motion.p>
+
+                {/* High-Impact Value Highlight: Peças Novas & Seminovas */}
+                <motion.div
+                  variants={HERO_ITEM}
+                  data-testid="hero-parts-condition-highlight"
+                  className="max-w-xl rounded-xl bg-slate-900/80 border border-orange-500/35 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10"
+                >
+                  {INSTITUTIONAL_IDENTITY.partsOfferings.map((offering) => (
+                    <div key={offering.id} className="px-4 py-3 space-y-1">
+                      <p className="font-display text-sm font-bold text-white tracking-tight flex items-baseline gap-2">
+                        <span className="text-orange-400 tabular-nums text-xs font-semibold">
+                          {offering.code}
+                        </span>
+                        <span>{offering.title}</span>
+                      </p>
+                      <p className="text-xs text-slate-300 leading-snug">
+                        {offering.heroCaption}
+                      </p>
+                    </div>
+                  ))}
+                </motion.div>
+
+                <motion.div
+                  variants={HERO_ITEM}
+                  className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3"
+                >
+                  <motion.a
                     href="#catalogo"
-                    onClick={() =>
+                    whileTap={{ scale: 0.98 }}
+                    onClick={(e) => {
+                      e.preventDefault();
                       trackFunnelEvent('quote_cta_click', {
                         source: 'hero_primary',
                         channel: 'navigation',
-                      })
-                    }
-                    className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-5 sm:px-6 py-3.5 sm:py-4 bg-[#10b981] hover:bg-[#34d399] text-[#03251b] font-mono text-xs font-bold tracking-wider text-center transition-colors sm:whitespace-nowrap"
+                      });
+                      scrollToQuoteForm('section-customer');
+                    }}
+                    className="group min-h-[50px] px-6 py-3.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
-                    <span>SOLICITAR ORÇAMENTO</span>
-                    <ArrowUpRight className="w-4 h-4 shrink-0" />
-                  </a>
+                    <span>Pedir Orçamento Agora</span>
+                    <ArrowUpRight
+                      className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                      aria-hidden="true"
+                    />
+                  </motion.a>
 
-                  <a
-                    href={buildDirectQuoteWhatsAppUrl('Botão Principal do Topo')}
+                  <motion.a
+                    href={buildDirectQuoteWhatsAppUrl('Hero Principal')}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="hero-whatsapp-cta"
+                    whileTap={{ scale: 0.98 }}
                     onClick={() =>
                       trackFunnelEvent('whatsapp_click', {
                         source: 'hero_whatsapp',
                         channel: 'whatsapp',
                       })
                     }
-                    className="animate-whatsapp-pulse w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 sm:px-6 py-3.5 sm:py-4 bg-[#0a1931] hover:bg-[#162a4a] text-white border border-[#10b981]/60 font-mono text-xs font-semibold tracking-wider text-center transition-colors sm:whitespace-nowrap"
+                    className="min-h-[50px] px-6 py-3.5 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                   >
-                    <MessageSquare className="w-4 h-4 text-[#10b981] shrink-0" />
-                    <span>FALAR COM A EQUIPE · {WHATSAPP_DISPLAY}</span>
-                  </a>
-                </div>
+                    <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Falar no WhatsApp</span>
+                  </motion.a>
+                </motion.div>
+              </motion.div>
 
-                <div className="pt-4 border-t border-white/10 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-2 font-mono text-[11px] sm:text-xs text-slate-400">
-                  <span>WhatsApp Direto: {WHATSAPP_DISPLAY}</span>
-                  <span aria-hidden="true" className="hidden sm:inline">·</span>
-                  <span>Prensagem de Mangueiras 2SN / 4SH</span>
-                  <span aria-hidden="true" className="hidden sm:inline">·</span>
-                  <span>Envio Nacional com NF</span>
-                </div>
+              {/* Clean Credibility Bar (No pills, crisp unboxed typography) */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, delay: 0.35 }}
+                className="mt-10 sm:mt-16 pt-6 border-t border-white/15 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2.5 text-xs sm:text-sm text-slate-200"
+              >
+                <span>Salvador/BA</span>
+                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
+                <span>Envio para todo o Brasil</span>
+                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
+                <span>Nota Fiscal (NF-e)</span>
+                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
+                <span>Frotas, Oficinas e Órgãos Públicos</span>
+              </motion.div>
+            </div>
+          </section>
+
+          {/* 2. SEGMENTOS ATENDIDOS */}
+          <section
+            id="segmentos"
+            aria-labelledby="segments-heading"
+            className="py-16 sm:py-20 lg:py-24 bg-white scroll-mt-16 sm:scroll-mt-20"
+          >
+            <ScrollReveal
+              variant="fade-up"
+              className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 sm:space-y-12"
+            >
+              <div className="max-w-2xl space-y-3">
+                <p className="text-sm font-semibold text-[#ea580c]">
+                  Segmentos atendidos
+                </p>
+                <h2
+                  id="segments-heading"
+                  className="font-display text-3xl sm:text-4xl font-bold text-slate-950 leading-tight text-balance"
+                >
+                  Escolha a linha do seu veículo ou equipamento
+                </h2>
+                <p className="text-base text-slate-600 leading-relaxed">
+                  Clique em qualquer segmento abaixo para ir direto ao formulário
+                  já preparado para a sua cotação.
+                </p>
               </div>
 
-              {/* Right Column: Unobstructed Viewport Window for the Full-Site 3D Model */}
-              <div className="lg:col-span-5 flex flex-col items-stretch sm:items-end justify-end min-h-[220px] sm:min-h-[320px] lg:min-h-[500px] pointer-events-none">
-                <div className="liquid-glass-sub pointer-events-auto border border-white/20 p-4 sm:max-w-xs w-full space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-slate-400">
-                    <span className="text-[#ea580c] font-semibold">CONJUNTO M-02 ATIVO</span>
-                    <span>{telemetry.fps} FPS</span>
-                  </div>
-                  <div className="font-mono text-xs text-white truncate">
-                    {telemetry.angleTitle}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 font-mono text-[11px]">
-                    <span className="text-slate-400">
-                      Separação Axial: {telemetry.explosionPct}%
-                    </span>
-                    <a
-                      href="#spotlight"
-                      className="text-[#60a5fa] hover:text-white underline underline-offset-4 shrink-0"
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {QUOTE_SEGMENTS.map((segment, idx) => {
+                  const isSelected = selectedSegmentId === segment.id;
+                  return (
+                    <motion.button
+                      key={segment.id}
+                      type="button"
+                      data-testid={`segment-card-${segment.id}`}
+                      initial={{ opacity: 0, y: 18, scale: 0.97 }}
+                      whileInView={{ opacity: 1, y: 0, scale: [0.97, 1.022, 1] }}
+                      viewport={{ once: true, amount: 0.25 }}
+                      transition={{
+                        duration: 0.65,
+                        delay: idx * 0.09,
+                        times: [0, 0.62, 1],
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      whileHover={{
+                        y: -6,
+                        transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
+                      }}
+                      whileTap={{ scale: 0.985 }}
+                      onClick={() => handleSelectSegmentCard(segment.id, segment.title)}
+                      className={`group relative text-left rounded-xl overflow-hidden bg-white border transition-[box-shadow,border-color] duration-300 ease-out flex flex-col cursor-pointer will-change-transform focus-visible:outline-2 focus-visible:outline-[#ea580c] ${
+                        isSelected
+                          ? 'border-[#ea580c] ring-2 ring-[#ea580c]/20 shadow-[0_14px_30px_-10px_rgba(234,88,12,0.24)] hover:shadow-[0_20px_38px_-12px_rgba(234,88,12,0.3)]'
+                          : 'border-slate-200 shadow-xs hover:border-[#ea580c] hover:shadow-[0_18px_36px_-12px_rgba(15,23,42,0.2),0_8px_18px_-8px_rgba(234,88,12,0.18)]'
+                      }`}
                     >
-                      Estúdio 360° ↗
+                      {/* One-time subtle border glow pulse when scrolled into view */}
+                      <motion.span
+                        aria-hidden="true"
+                        initial={{ opacity: 0 }}
+                        whileInView={{ opacity: [0, 0.9, 0] }}
+                        viewport={{ once: true, amount: 0.25 }}
+                        transition={{
+                          duration: 0.95,
+                          delay: idx * 0.09 + 0.16,
+                          ease: 'easeInOut',
+                        }}
+                        className="pointer-events-none absolute inset-0 z-20 rounded-xl ring-2 ring-inset ring-[#ea580c]/55 shadow-[inset_0_0_24px_rgba(234,88,12,0.16)]"
+                      />
+                      {/* One-time subtle light sheen sweep across the card */}
+                      <motion.span
+                        aria-hidden="true"
+                        initial={{ x: '-140%', opacity: 0 }}
+                        whileInView={{ x: ['-140%', '320%'], opacity: [0, 0.85, 0] }}
+                        viewport={{ once: true, amount: 0.25 }}
+                        transition={{
+                          duration: 0.95,
+                          delay: idx * 0.09 + 0.2,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        className="pointer-events-none absolute inset-y-0 left-0 z-20 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                      />
+
+                      <div className="aspect-[4/3] w-full overflow-hidden bg-slate-900">
+                        <ResilientImage
+                          src={segment.image}
+                          alt={segment.imageAlt}
+                          fallbackTitle={segment.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      </div>
+                      <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                        <div className="space-y-2">
+                          <h3 className="font-display text-lg font-bold text-slate-950 group-hover:text-[#ea580c] transition-colors">
+                            {segment.title}
+                          </h3>
+                          <p className="text-sm text-slate-600 leading-relaxed">
+                            {segment.description}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#ea580c]">
+                          <span>Cotar neste segmento</span>
+                          <ArrowRight
+                            className="w-4 h-4 group-hover:translate-x-1 transition-transform"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </div>
+                    </motion.button>
+                  );
+                })}
+              </div>
+
+              {/* Montadoras e Linhas Atendidas */}
+              <SupportedBrandsStrip onSelectBrand={handleSelectBrand} />
+            </ScrollReveal>
+          </section>
+
+          {/* 3. COMO FUNCIONA */}
+          <section
+            id="como-funciona"
+            aria-labelledby="how-it-works-heading"
+            className="py-16 sm:py-20 bg-slate-100/80 border-y border-slate-200 scroll-mt-16 sm:scroll-mt-20"
+          >
+            <ScrollReveal
+              variant="fade-up"
+              className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10"
+            >
+              <div className="max-w-2xl space-y-2.5">
+                <p className="text-sm font-semibold text-[#ea580c]">
+                  Como funciona
+                </p>
+                <h2
+                  id="how-it-works-heading"
+                  className="font-display text-3xl sm:text-4xl font-bold text-slate-950 leading-tight text-balance"
+                >
+                  Da solicitação à entrega, sem burocracia
+                </h2>
+              </div>
+
+              <div className="relative">
+                {/* Animated Horizontal Connector Line on Desktop */}
+                <div
+                  aria-hidden="true"
+                  className="hidden md:block absolute top-10 left-[16%] right-[16%] h-px bg-slate-200 overflow-hidden pointer-events-none"
+                >
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    whileInView={{ scaleX: 1 }}
+                    viewport={{ once: true, amount: 0.4 }}
+                    transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full w-full bg-gradient-to-r from-[#ea580c] via-orange-400 to-[#ea580c] origin-left"
+                  />
+                </div>
+
+                <ol className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
+                  {HOW_IT_WORKS_STEPS.map((step, idx) => (
+                    <motion.li
+                      key={step.number}
+                      initial={{ opacity: 0, y: 18 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.2 }}
+                      transition={{ duration: 0.4, delay: idx * 0.1 }}
+                      className="rounded-xl bg-white border border-slate-200 p-6 space-y-3 shadow-xs"
+                    >
+                      <span className="inline-flex items-center justify-center font-display text-2xl font-extrabold text-[#ea580c] tabular-nums">
+                        {step.number}
+                      </span>
+                      <h3 className="font-display text-xl font-bold text-slate-950">
+                        {step.title}
+                      </h3>
+                      <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                        {step.description}
+                      </p>
+                    </motion.li>
+                  ))}
+                </ol>
+              </div>
+            </ScrollReveal>
+          </section>
+
+          {/* 4. FORMULÁRIO DE ORÇAMENTO RÁPIDO (MULTI-VEÍCULO) */}
+          <CatalogSection
+            onToast={showToast}
+            selectedSegmentId={selectedSegmentId}
+            onSelectSegment={setSelectedSegmentId}
+            vehicleInfo={vehicleInfo}
+            onUpdateVehicleInfo={setVehicleInfo}
+            onOpenPrivacyPolicy={handleOpenPrivacyModal}
+            segmentPulseKey={segmentPulseKey}
+          />
+
+          {/* 5. CONFIANÇA, EMPRESAS & LICITAÇÕES PÚBLICAS */}
+          <section
+            id="empresas"
+            aria-labelledby="trust-section-heading"
+            className="py-16 sm:py-20 lg:py-24 bg-slate-900 text-slate-100 scroll-mt-16 sm:scroll-mt-20"
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 sm:space-y-12">
+              <ScrollReveal variant="fade-up" className="space-y-10 sm:space-y-12">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                  <div className="max-w-2xl space-y-3">
+                    <p className="text-sm font-semibold text-orange-400">
+                      Empresas, frotas e órgãos públicos
+                    </p>
+                    <h2
+                      id="trust-section-heading"
+                      className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight text-balance"
+                    >
+                      Estrutura comercial pronta para frotas, oficinas e licitações
+                    </h2>
+                    <p className="text-base text-slate-300 leading-relaxed">
+                      De Salvador/BA para todo o Brasil, fornecemos com Nota Fiscal
+                      (NF-e), documentação e certidões em dia e garantia legal de 90
+                      dias em todas as peças.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                    <a
+                      href="#catalogo"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        trackFunnelEvent('quote_cta_click', {
+                          source: 'b2b_section_primary',
+                          channel: 'navigation',
+                        });
+                        scrollToQuoteForm('section-customer');
+                      }}
+                      className="group min-h-[46px] px-5 py-3 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <span>Pedir Orçamento</span>
+                      <ArrowUpRight
+                        className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                        aria-hidden="true"
+                      />
+                    </a>
+
+                    <a
+                      href={buildDirectQuoteWhatsAppUrl('Empresas e Licitações')}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="b2b-whatsapp-cta"
+                      onClick={() =>
+                        trackFunnelEvent('whatsapp_click', {
+                          source: 'b2b_section_whatsapp',
+                          channel: 'whatsapp',
+                        })
+                      }
+                      className="min-h-[46px] px-5 py-3 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Falar no WhatsApp</span>
                     </a>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
 
-          {/* Full-width 4-Column Industrial Spec Strip below Hero Split */}
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 w-full mt-8 sm:mt-12">
-            <div className="liquid-glass grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-white/18">
-              <div className="p-4 sm:p-5 border-b border-white/15 sm:border-r lg:border-b-0">
-                <div className="font-mono text-xs text-[#ea580c]">01. LINHA PESADA</div>
-                <div className="font-display text-sm sm:text-base font-semibold text-white mt-1">
-                  Diesel, Caminhões & Ônibus
-                </div>
-              </div>
-              <div className="p-4 sm:p-5 border-b border-white/15 lg:border-r lg:border-b-0">
-                <div className="font-mono text-xs text-[#ea580c]">02. LINHA AMARELA</div>
-                <div className="font-display text-sm sm:text-base font-semibold text-white mt-1">
-                  Tratores, Guindastes & Agrícolas
-                </div>
-              </div>
-              <div className="p-4 sm:p-5 border-b border-white/15 sm:border-b-0 sm:border-r">
-                <div className="font-mono text-xs text-[#ea580c]">03. HIDRÁULICA</div>
-                <div className="font-display text-sm sm:text-base font-semibold text-white mt-1">
-                  Mangueiras de Alta Pressão & JIC
-                </div>
-              </div>
-              <div className="p-4 sm:p-5">
-                <div className="font-mono text-xs text-[#ea580c]">04. LEVES, UTILITÁRIOS & MARÍTIMO</div>
-                <div className="font-display text-sm sm:text-base font-semibold text-white mt-1">
-                  Carros, Pick-ups, Vans & Embarcações
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* TRUST BADGES SECTION BELOW HERO */}
-        <section
-          id="selos-confianca"
-          data-testid="trust-badges-section"
-          aria-label="Selos de confiança e garantias operacionais"
-          className="relative z-10 pb-8"
-        >
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-              <article
-                data-reveal-id="trust-badge-1"
-                data-revealed={revealedIds['trust-badge-1'] ? 'true' : 'false'}
-                className={`liquid-glass group p-6 border border-white/18 hover:border-[#10b981] hover:shadow-[0_0_26px_-4px_rgba(16,185,129,0.45),inset_0_0_16px_-8px_rgba(16,185,129,0.3)] hover:-translate-y-0.5 flex items-start gap-4 transition-all duration-300 ease-out delay-0 ${
-                  revealedIds['trust-badge-1']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-6'
-                }`}
-              >
-                <div className="w-11 h-11 shrink-0 bg-[#08221e]/90 border border-[#10b981]/40 group-hover:border-[#10b981] group-hover:shadow-[0_0_14px_rgba(16,185,129,0.45)] flex items-center justify-center text-[#10b981] transition-all duration-300">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="font-mono text-[11px] text-[#10b981] tracking-wider">
-                    GARANTIA COMERCIAL · NF-E
-                  </div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    Pagamento Seguro
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                    Negociação transparente, faturamento corporativo e emissão de
-                    Nota Fiscal em todas as cotações para sua empresa ou oficina.
-                  </p>
-                </div>
-              </article>
-
-              <article
-                data-reveal-id="trust-badge-2"
-                data-revealed={revealedIds['trust-badge-2'] ? 'true' : 'false'}
-                className={`liquid-glass group p-6 border border-white/18 hover:border-[#ea580c] hover:shadow-[0_0_26px_-4px_rgba(234,88,12,0.45),inset_0_0_16px_-8px_rgba(234,88,12,0.3)] hover:-translate-y-0.5 flex items-start gap-4 transition-all duration-300 ease-out delay-100 ${
-                  revealedIds['trust-badge-2']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-6'
-                }`}
-              >
-                <div className="w-11 h-11 shrink-0 bg-[#261209]/90 border border-[#ea580c]/40 group-hover:border-[#ea580c] group-hover:shadow-[0_0_14px_rgba(234,88,12,0.45)] flex items-center justify-center text-[#ea580c] transition-all duration-300">
-                  <Truck className="w-5 h-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="font-mono text-[11px] text-[#ea580c] tracking-wider">
-                    LOGÍSTICA RÁPIDA · TODO O BRASIL
-                  </div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    Envio Nacional
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                    Despacho ágil para todas as regiões do país com embalagem
-                    reforçada e rastreamento para reduzir o tempo de máquina parada.
-                  </p>
-                </div>
-              </article>
-
-              <article
-                data-reveal-id="trust-badge-3"
-                data-revealed={revealedIds['trust-badge-3'] ? 'true' : 'false'}
-                className={`liquid-glass group p-6 border border-white/18 hover:border-[#60a5fa] hover:shadow-[0_0_26px_-4px_rgba(96,165,250,0.45),inset_0_0_16px_-8px_rgba(96,165,250,0.3)] hover:-translate-y-0.5 flex items-start gap-4 transition-all duration-300 ease-out delay-200 ${
-                  revealedIds['trust-badge-3']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-6'
-                }`}
-              >
-                <div className="w-11 h-11 shrink-0 bg-[#091c3a]/90 border border-[#60a5fa]/40 group-hover:border-[#60a5fa] group-hover:shadow-[0_0_14px_rgba(96,165,250,0.45)] flex items-center justify-center text-[#60a5fa] transition-all duration-300">
-                  <Headset className="w-5 h-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="font-mono text-[11px] text-[#60a5fa] tracking-wider">
-                    PRECISÃO OEM · ATENDIMENTO DIRETO
-                  </div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    Suporte Técnico Especializado
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                    Especialistas prontos para validar referências OEM, medidas de
-                    prensagem 2SN/4SH e compatibilidade pelo chassi ou motor.
-                  </p>
-                </div>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        {/* SECTION 02: COTAÇÃO & ORÇAMENTO SOB DEMANDA */}
-        <CatalogSection
-          onSaveOrder={handleSaveOrder}
-          onToast={showToast}
-          onFocusSubsystem={handleFocusSubsystemFromCatalog}
-          focusedSubsystem={focusedSubsystem}
-          vehicleInfo={vehicleInfo}
-          onUpdateVehicleInfo={setVehicleInfo}
-          onOpenPrivacyPolicy={handleOpenPrivacyModal}
-        />
-
-        {/* SECTION 03: ENGENHARIA & LINHAS (SCROLL EXPLODED ANATOMY) */}
-        <section id="engenharia" className="py-16 sm:py-24 lg:py-28 scroll-mt-16 sm:scroll-mt-20 relative">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-8 sm:space-y-12">
-            <div
-              data-reveal-id="eng-header"
-              data-revealed={revealedIds['eng-header'] ? 'true' : 'false'}
-              className={`liquid-glass grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-end border border-white/18 p-5 sm:p-10 transition-all duration-700 ease-out ${
-                revealedIds['eng-header']
-                  ? 'opacity-100 translate-y-0'
-                  : 'opacity-0 translate-y-8'
-              }`}
-            >
-              <div className="lg:col-span-6 space-y-2.5 sm:space-y-3">
-                <div className="font-mono text-xs text-[#ea580c] tracking-wider">
-                  03. Engenharia & Subsistemas
-                </div>
-                <h2 className="font-display text-2xl sm:text-5xl font-bold text-white leading-tight text-balance">
-                  Quem entende, mantém em{' '}
-                  <span className="text-[#ea580c]">movimento.</span>
-                </h2>
-              </div>
-              <div className="lg:col-span-6">
-                <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                  Conforme você navega pela página, o conjunto mecânico 3D se
-                  expande em vista explodida. Selecione qualquer subsistema
-                  abaixo para dar zoom macro diretamente no componente 3D.
-                </p>
-              </div>
-            </div>
-
-            {/* Open Viewport Corridor so the user can admire the Exploded 3D Model mid-scroll */}
-            <div className="min-h-[240px] sm:min-h-[360px] lg:min-h-[400px] flex flex-col sm:flex-row sm:items-end justify-end sm:justify-between gap-3 p-4 sm:p-6 border border-white/10 bg-gradient-to-t from-[#030614]/90 via-transparent to-transparent pointer-events-none">
-              <div className="pointer-events-auto space-y-1">
-                <div className="font-mono text-[11px] sm:text-xs text-[#ea580c]">
-                  ANATOMIA DO MOVIMENTO · VISTA EXPLODIDA AUTOMÁTICA NO SCROLL
-                </div>
-                <div className="font-mono text-xs text-slate-300">
-                  Clique em um subsistema abaixo para aproximar a câmera 3D:
-                </div>
-              </div>
-              {focusedSubsystem !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFocusedSubsystem('all');
-                    setExplosionOverride(null);
-                  }}
-                  className="pointer-events-auto self-start sm:self-auto min-h-[40px] px-4 py-2 bg-[#ea580c] text-white font-mono text-xs font-semibold cursor-pointer"
-                >
-                  Restaurar Câmera Geral
-                </button>
-              )}
-            </div>
-
-            {/* Interactive 4-Subsystem Engineering Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-              {(
-                [
-                  {
-                    id: 'engine' as SubsystemId,
-                    index: '01. MOTOR DIESEL',
-                    title: 'Pistões, Camisas & Kits',
-                    desc: 'Pistões usinados em liga leve, anéis de segmento, bronzinas, juntas e filtros para motores OM, Cummins, MWM e Perkins.',
-                    delayClass: 'delay-0',
-                  },
-                  {
-                    id: 'brake' as SubsystemId,
-                    index: '02. SISTEMAS DE FREIO',
-                    title: 'Discos, Pinças & Válvulas',
-                    desc: 'Discos ventilados e perfurados, pastilhas, pinças de alto torque, cuícas e válvulas pneumáticas para frenagem segura.',
-                    delayClass: 'delay-100',
-                  },
-                  {
-                    id: 'transmission' as SubsystemId,
-                    index: '03. TRANSMISSÃO',
-                    title: 'Engrenagens & Eixos',
-                    desc: 'Engrenagens helicoidais, eixos estriados, rolamentos cônicos, embreagens e kits de relação de aço temperado.',
-                    delayClass: 'delay-200',
-                  },
-                  {
-                    id: 'spring' as SubsystemId,
-                    index: '04. HIDRÁULICA & SUSPENSÃO',
-                    title: 'Mangueiras 2SN & Amortecedores',
-                    desc: 'Mangueiras hidráulicas de dupla trama de aço, terminais prensáveis JIC 37°, bombas de engrenagem e amortecedores pesados.',
-                    delayClass: 'delay-300',
-                  },
-                ]
-              ).map((card) => {
-                const isActive = focusedSubsystem === card.id;
-                const revealKey = `eng-card-${card.id}`;
-                const isRevealed = Boolean(revealedIds[revealKey]);
-                return (
-                  <article
-                    key={card.id}
-                    data-reveal-id={revealKey}
-                    data-revealed={isRevealed ? 'true' : 'false'}
-                    className={`liquid-glass p-6 border flex flex-col justify-between gap-5 transition-all duration-700 ease-out ${
-                      card.delayClass
-                    } ${
-                      isRevealed
-                        ? 'opacity-100 translate-y-0'
-                        : 'opacity-0 translate-y-8'
-                    } ${
-                      isActive
-                        ? 'border-[#ea580c] shadow-[0_0_28px_-4px_rgba(234,88,12,0.5)]'
-                        : 'border-white/18 hover:border-white/35 hover:-translate-y-1'
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="font-mono text-xs text-[#ea580c]">{card.index}</div>
-                      <h3 className="font-display text-xl font-bold text-white">
-                        {card.title}
-                      </h3>
-                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                        {card.desc}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFocusedSubsystem((prev) => (prev === card.id ? 'all' : card.id))
-                      }
-                      className={`w-full py-2.5 px-3 font-mono text-xs border transition-colors ${
-                        isActive
-                          ? 'bg-[#ea580c] text-white border-[#ea580c] font-bold'
-                          : 'bg-[#0a1931] text-slate-200 border-white/15 hover:border-[#ea580c]'
-                      }`}
-                    >
-                      {isActive ? 'Subsistema em Foco (Resetar)' : 'Dar Zoom 3D neste Subsistema'}
-                    </button>
-                  </article>
-                );
-              })}
-            </div>
-
-            {/* Operational Advantages */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <article
-                data-reveal-id="eng-adv-1"
-                data-revealed={revealedIds['eng-adv-1'] ? 'true' : 'false'}
-                className={`p-7 liquid-glass border border-[#2563eb]/40 hover:border-[#60a5fa]/70 flex flex-col justify-between gap-5 transition-all duration-700 ease-out delay-100 ${
-                  revealedIds['eng-adv-1']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-8'
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="font-mono text-xs text-[#60a5fa]">
-                    01. CONFIANÇA EM CADA COMPONENTE
-                  </div>
-                  <h3 className="font-display text-2xl font-bold text-white">
-                    Garantia de Fábrica e Procedência
-                  </h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Trabalhamos exclusivamente com componentes testados e fornecedores
-                    homologados para garantir durabilidade extrema em operações
-                    severas. Todas as peças acompanham nota fiscal.
-                  </p>
-                </div>
-
-                <aside
-                  aria-label="Cláusula de garantia legal conforme Código de Defesa do Consumidor"
-                  className="border border-[#2563eb]/35 bg-[#0a1931]/65 p-4 space-y-1.5"
-                >
-                  <div className="font-mono text-xs text-[#93c5fd] tracking-wide">
-                    Garantia Legal · CDC (Lei nº 8.078/1990) · Art. 26, inciso II
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-                    Por se tratarem de produtos duráveis, todas as peças
-                    comercializadas contam com{' '}
-                    <strong className="text-white font-semibold">
-                      garantia legal mínima de 90 dias
-                    </strong>{' '}
-                    contra defeitos de fabricação ou vícios de qualidade, contados a
-                    partir da entrega efetiva do produto, mediante apresentação da
-                    nota fiscal.
-                  </p>
-                </aside>
-              </article>
-
-              <article
-                data-reveal-id="eng-adv-2"
-                data-revealed={revealedIds['eng-adv-2'] ? 'true' : 'false'}
-                className={`p-7 liquid-glass border border-[#ea580c]/40 hover:border-[#ea580c]/80 space-y-3 transition-all duration-700 ease-out delay-200 ${
-                  revealedIds['eng-adv-2']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-8'
-                }`}
-              >
-                <div className="font-mono text-xs text-[#fdba74]">
-                  02. SUA OPERAÇÃO NÃO PODE PARAR
-                </div>
-                <h3 className="font-display text-2xl font-bold text-white">
-                  Registro Verificável no ERP e Retorno no WhatsApp
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Sabemos que caminhão ou máquina parada é prejuízo. Cada orçamento
-                  confirmado pelo servidor gera protocolo rastreável no nosso sistema
-                  de gestão para retorno técnico no WhatsApp {WHATSAPP_DISPLAY}.
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        {/* SECTION 04: SPOTLIGHT 3D STUDIO (100% Unobstructed Center + Collapsible Bottom Dock) */}
-        <section
-          id="spotlight"
-          className="min-h-svh py-16 sm:py-24 flex flex-col justify-between relative border-y border-white/12 scroll-mt-16"
-        >
-          {/* Minimal Top Spec Header */}
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 w-full">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 liquid-glass border border-white/18 p-5 sm:p-6">
-              <div>
-                <div className="font-mono text-xs text-[#ea580c]">
-                  04. Estúdio de Inspeção 3D Interativo
-                </div>
-                <h2 className="font-display text-2xl sm:text-4xl font-bold text-white mt-1">
-                  Engenharia em Outra Dimensão.
-                </h2>
-              </div>
-              <div className="font-mono text-[11px] sm:text-xs text-slate-300 space-y-1 sm:text-right">
-                <div>ESTÁGIO: {telemetry.stageLabel}</div>
-                <div className="text-slate-400">
-                  EXPLOSÃO: {telemetry.explosionPct}% · {telemetry.fps} FPS TARGET
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 100% Unobstructed Central 3D Viewport Area */}
-          <div className="my-auto min-h-[260px] sm:min-h-[420px] pointer-events-none" />
-
-          {/* Unified Collapsible Bottom Control Dock */}
-          <div className="max-w-[960px] mx-auto px-3.5 sm:px-4 w-full z-30">
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => setDockCollapsed((prev) => !prev)}
-                className="min-h-[38px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 bg-[#071326] border border-b-0 border-white/20 font-mono text-[11px] sm:text-xs text-slate-300 hover:text-white cursor-pointer"
-              >
-                {dockCollapsed ? (
-                  <>
-                    <ChevronUp className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
-                    <span>Mostrar Controles 3D</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#ea580c] shrink-0" />
-                    <span>Ocultar Controles 3D (Modo Cinema)</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {!dockCollapsed && (
-              <div
-                role="group"
-                aria-label="Controles do Estúdio 3D"
-                className="liquid-glass border border-white/25 p-3.5 sm:p-5 shadow-2xl space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2 sm:gap-2.5">
-                  <button
-                    type="button"
-                    id="manual-control"
-                    aria-pressed={manualOrbit}
-                    onClick={() => setManualOrbit((prev) => !prev)}
-                    className={`w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2.5 font-mono text-xs font-semibold border transition-colors cursor-pointer ${
-                      manualOrbit
-                        ? 'bg-[#10b981] text-[#03251b] border-[#10b981]'
-                        : 'bg-[#ea580c] hover:bg-[#f97316] text-white border-[#ea580c]'
-                    }`}
-                  >
-                    <Compass className="w-4 h-4 shrink-0" />
-                    <span>
-                      {manualOrbit
-                        ? 'DESATIVAR ÓRBITA 360° MANUAL'
-                        : 'ATIVAR CONTROLE MANUAL 360°'}
-                    </span>
-                  </button>
-
-                  <div className="grid grid-cols-1 xs:grid-cols-3 sm:flex sm:flex-wrap gap-2">
-                    <button
-                      type="button"
-                      id="assembled"
-                      aria-pressed={explosionOverride === 0}
-                      onClick={() => {
-                        setFocusedSubsystem('all');
-                        setExplosionOverride(0);
-                      }}
-                      className={`min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 font-mono text-xs border transition-colors whitespace-nowrap cursor-pointer ${
-                        explosionOverride === 0
-                          ? 'bg-[#162a4a] text-white border-[#ea580c]'
-                          : 'bg-[#0a1931] text-slate-300 border-white/15 hover:border-white/30'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5 shrink-0" />
-                      <span>Visão Montada</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      id="exploded"
-                      aria-pressed={explosionOverride === 1}
-                      onClick={() => {
-                        setFocusedSubsystem('all');
-                        setExplosionOverride(1);
-                      }}
-                      className={`min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 font-mono text-xs border transition-colors whitespace-nowrap cursor-pointer ${
-                        explosionOverride === 1
-                          ? 'bg-[#162a4a] text-white border-[#ea580c]'
-                          : 'bg-[#0a1931] text-slate-300 border-white/15 hover:border-white/30'
-                      }`}
-                    >
-                      <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Vista Explodida</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      id="wireframe"
-                      aria-pressed={wireframe}
-                      onClick={() => setWireframe((prev) => !prev)}
-                      className={`min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 font-mono text-xs border transition-colors whitespace-nowrap cursor-pointer ${
-                        wireframe
-                          ? 'bg-[#162a4a] text-white border-[#ea580c]'
-                          : 'bg-[#0a1931] text-slate-300 border-white/15 hover:border-white/30'
-                      }`}
-                    >
-                      <Grid className="w-3.5 h-3.5 shrink-0" />
-                      <span>Modo Wireframe</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Continuous Explosion Slider + Camera Subsystem Selector */}
-                <div className="pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-12 gap-3.5 sm:gap-4 items-center">
-                  <div className="sm:col-span-5 flex items-center gap-3">
-                    <label
-                      htmlFor="explosion-slider"
-                      className="font-mono text-xs text-slate-300 whitespace-nowrap"
-                    >
-                      Explosão ({telemetry.explosionPct}%):
-                    </label>
-                    <input
-                      id="explosion-slider"
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={
-                        explosionOverride !== null
-                          ? Math.round(explosionOverride * 100)
-                          : telemetry.explosionPct
-                      }
-                      onChange={(e) => setExplosionOverride(Number(e.target.value) / 100)}
-                      className="w-full accent-[#ea580c] cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-7 flex flex-wrap items-center justify-center sm:justify-end gap-1.5">
-                    {(
-                      [
-                        ['all', 'Câmera Scroll'],
-                        ['brake', 'Freio'],
-                        ['engine', 'Pistão'],
-                        ['transmission', 'Transmissão'],
-                        ['spring', 'Suspensão'],
-                      ] as [SubsystemId, string][]
-                    ).map(([subId, label]) => (
-                      <button
-                        key={subId}
-                        type="button"
-                        onClick={() => {
-                          setFocusedSubsystem(subId);
-                          if (subId === 'all') setExplosionOverride(null);
-                        }}
-                        className={`min-h-[36px] px-2.5 py-1.5 font-mono text-[11px] border transition-colors whitespace-nowrap cursor-pointer ${
-                          focusedSubsystem === subId && (subId !== 'all' || explosionOverride === null)
-                            ? 'bg-[#ea580c] text-white border-[#ea580c] font-semibold'
-                            : 'bg-[#091529] text-slate-300 border-white/12 hover:border-white/30'
-                        }`}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
+                  {INSTITUTIONAL_PILLARS.map((pillar, idx) => {
+                    const Icon = pillar.icon;
+                    return (
+                      <motion.article
+                        key={pillar.title}
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.2 }}
+                        transition={{ duration: 0.4, delay: idx * 0.07 }}
+                        className="rounded-xl bg-slate-800/70 border border-slate-700/80 p-6 flex items-start gap-4"
                       >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                        <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-orange-400 shrink-0">
+                          <Icon className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <h3 className="font-display text-lg font-bold text-white">
+                            {pillar.title}
+                          </h3>
+                          <p className="text-sm text-slate-300 leading-relaxed">
+                            {pillar.description}
+                          </p>
+                        </div>
+                      </motion.article>
+                    );
+                  })}
                 </div>
+              </ScrollReveal>
 
-                <p
-                  id="inspection-help"
-                  className="text-center font-mono text-[11px] text-slate-400 leading-relaxed"
+              {/* Missão, Visão, Valores & Peças Novas/Seminovas */}
+              <InstitutionalPurposeBlock />
+            </div>
+          </section>
+
+          {/* 6. PRINCIPAIS CLIENTES — VITRINE DE AUTORIDADE */}
+          <InstitutionalClientsSection
+            onOpenQuote={() => scrollToQuoteForm('section-customer')}
+          />
+
+          {/* 7. PERGUNTAS FREQUENTES (FAQ) */}
+          <FaqSection onOpenQuote={() => scrollToQuoteForm('section-customer')} />
+        </main>
+
+        {/* 8. RODAPÉ LIMPO */}
+        <footer className="bg-slate-950 text-slate-300 border-t border-slate-800 py-12 pb-24 md:pb-12">
+          <ScrollReveal variant="fade-up" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pb-8 border-b border-slate-800/90">
+              <div className="space-y-2.5">
+                <a
+                  href="#inicio"
+                  className="font-display text-lg font-extrabold tracking-tight text-white"
                 >
-                  {manualOrbit
-                    ? 'Arraste para girar em 360° e use o scroll/pinça para zoom. Pressione ESC ou clique no botão superior para voltar ao scroll da página.'
-                    : 'Role a página para ver a coreografia 3D automática ou ative o controle manual 360° para inspecionar cada detalhe.'}
+                  TEM DE TUDO
+                </a>
+                <p className="text-xs font-medium text-slate-400">
+                  TEM DE TUDO AUTO PEÇAS E SERVIÇOS LTDA
+                </p>
+                <p className="text-sm text-slate-300 flex items-center gap-2 pt-1">
+                  <MapPin className="w-4 h-4 text-orange-400 shrink-0" aria-hidden="true" />
+                  <span>Salvador/BA · Envio para todo o Brasil</span>
                 </p>
               </div>
-            )}
-          </div>
-        </section>
 
-        {/* SECTION 05: FLUXO DE ATENDIMENTO & WHATSAPP DIRETO */}
-        <section id="cotacao" className="py-16 sm:py-24 lg:py-28 bg-[#040b18]/92 relative scroll-mt-16 sm:scroll-mt-20">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-10 sm:space-y-14">
-            <div
-              data-reveal-id="cotacao-header"
-              data-revealed={revealedIds['cotacao-header'] ? 'true' : 'false'}
-              className={`flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 border-b border-white/12 transition-all duration-700 ease-out ${
-                revealedIds['cotacao-header']
-                  ? 'opacity-100 translate-y-0'
-                  : 'opacity-0 translate-y-8'
-              }`}
-            >
-              <div className="space-y-2.5 sm:space-y-3">
-                <div className="font-mono text-xs text-[#ea580c] tracking-wider">
-                  05. Atendimento Técnico & Acompanhamento no WhatsApp
-                </div>
-                <h2 className="font-display text-2xl sm:text-5xl font-bold text-white leading-tight text-balance">
-                  Menos tempo parado.{' '}
-                  <span className="text-[#10b981]">Mais estrada.</span>
+              <div className="space-y-2.5">
+                <h2 className="font-display text-sm font-semibold text-white">
+                  Atendimento e Orçamentos
                 </h2>
-              </div>
-
-              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 w-full lg:w-auto">
                 <a
-                  href="#catalogo"
-                  onClick={() =>
-                    trackFunnelEvent('quote_cta_click', {
-                      source: 'section5_primary',
-                      channel: 'navigation',
-                    })
-                  }
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-5 sm:px-6 py-3.5 sm:py-4 bg-[#10b981] hover:bg-[#34d399] text-[#03251b] font-mono text-xs font-bold tracking-wider text-center transition-colors sm:whitespace-nowrap"
-                >
-                  <span>SOLICITAR ORÇAMENTO</span>
-                  <ArrowUpRight className="w-4 h-4 shrink-0" />
-                </a>
-
-                <a
-                  href={buildDirectQuoteWhatsAppUrl('Seção 05 - Atendimento Direto')}
+                  href={buildDirectQuoteWhatsAppUrl('Rodapé do Site')}
                   target="_blank"
                   rel="noopener noreferrer"
-                  data-testid="section5-whatsapp-cta"
                   onClick={() =>
                     trackFunnelEvent('whatsapp_click', {
-                      source: 'section5_whatsapp',
+                      source: 'footer_whatsapp',
                       channel: 'whatsapp',
                     })
                   }
-                  className="animate-whatsapp-pulse w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 sm:px-6 py-3.5 sm:py-4 bg-[#0a1931] hover:bg-[#162a4a] text-white border border-[#10b981]/60 font-mono text-xs font-medium tracking-wider text-center transition-colors sm:whitespace-nowrap"
+                  className="flex items-center gap-2 text-sm text-emerald-400 hover:text-emerald-300 font-mono transition-colors"
                 >
-                  <MessageSquare className="w-4 h-4 text-[#10b981] shrink-0" />
-                  <span>FALAR COM A EQUIPE · {WHATSAPP_DISPLAY}</span>
-                  <ArrowUpRight className="w-4 h-4 text-[#10b981] shrink-0" />
+                  <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>WhatsApp: {WHATSAPP_DISPLAY}</span>
                 </a>
+                <a
+                  href="tel:+557189521165"
+                  className="flex items-center gap-2 text-sm text-slate-300 hover:text-white font-mono transition-colors"
+                >
+                  <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Telefone: {SECONDARY_PHONE_DISPLAY}</span>
+                </a>
+              </div>
+
+              <div className="space-y-2.5">
+                <h2 className="font-display text-sm font-semibold text-white">
+                  Horário de Atendimento
+                </h2>
+                <p className="text-sm text-slate-300 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-orange-400 shrink-0" aria-hidden="true" />
+                  <span>{footerBusinessHours.scheduleSummary}</span>
+                </p>
+                <p
+                  className={`text-xs font-medium ${
+                    footerBusinessHours.isOpen ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {footerBusinessHours.label}
+                </p>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Fornecimento com Nota Fiscal (NF-e) para frotas, oficinas,
+                  empresas e órgãos públicos em todo o Brasil.
+                </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-8">
-              <article
-                data-reveal-id="cotacao-card-1"
-                data-revealed={revealedIds['cotacao-card-1'] ? 'true' : 'false'}
-                className={`space-y-3 p-6 liquid-glass hover:border-[#ea580c]/50 hover:-translate-y-1 transition-all duration-700 ease-out delay-0 ${
-                  revealedIds['cotacao-card-1']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-8'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-2xl font-bold text-[#ea580c]">01.</span>
-                  <Wrench className="w-5 h-5 text-slate-400" />
-                </div>
-                <h3 className="font-display text-xl font-bold text-white">
-                  Solicite pelo Site ou WhatsApp
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Informe seu veículo (modelo, motor, ano e, se desejar, placa ou
-                  chassi) e a peça procurada no formulário acima, ou fale direto com
-                  a equipe pelo WhatsApp.
-                </p>
-              </article>
-
-              <article
-                data-reveal-id="cotacao-card-2"
-                data-revealed={revealedIds['cotacao-card-2'] ? 'true' : 'false'}
-                className={`space-y-3 p-6 liquid-glass hover:border-[#ea580c]/50 hover:-translate-y-1 transition-all duration-700 ease-out delay-150 ${
-                  revealedIds['cotacao-card-2']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-8'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-2xl font-bold text-[#ea580c]">02.</span>
-                  <FileText className="w-5 h-5 text-slate-400" />
-                </div>
-                <h3 className="font-display text-xl font-bold text-white">
-                  Confirmação Real no Sistema de Gestão
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Após validação e gravação confirmada pelo servidor, o pedido recebe
-                  protocolo rastreável no banco do nosso ERP para conferência técnica
-                  de compatibilidade pela equipe.
-                </p>
-              </article>
-
-              <article
-                data-reveal-id="cotacao-card-3"
-                data-revealed={revealedIds['cotacao-card-3'] ? 'true' : 'false'}
-                className={`space-y-3 p-6 liquid-glass hover:border-[#ea580c]/50 hover:-translate-y-1 transition-all duration-700 ease-out delay-300 ${
-                  revealedIds['cotacao-card-3']
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-8'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-2xl font-bold text-[#ea580c]">03.</span>
-                  <Truck className="w-5 h-5 text-slate-400" />
-                </div>
-                <h3 className="font-display text-xl font-bold text-white">
-                  Retorno Técnico no {WHATSAPP_DISPLAY}
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Você acompanha na tela o estado exato do envio, baixa o comprovante
-                  em PDF e recebe retorno com preço, prazo e frete pelo WhatsApp{' '}
-                  {WHATSAPP_DISPLAY} (Seg–Sex, 08h às 18h).
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      {/* QUIET FOOTER */}
-      <footer className="relative z-10 bg-[#020510] border-t border-white/12 py-12 sm:py-14">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 sm:gap-10 pb-8 sm:pb-10 border-b border-white/10">
-            <div className="space-y-3">
-              <a
-                href="#presenca"
-                className="font-display text-xl font-bold text-white tracking-tight"
-              >
-                TEM DE TUDO
-              </a>
-              <p className="text-xs font-mono text-slate-400">
-                TEM DE TUDO AUTO PEÇAS E SERVIÇOS LTDA
-              </p>
-              <p className="text-sm text-slate-300">
-                Linha diesel, pesados, máquinas agrícolas, utilitários, linha
-                leve e embarcações. Peças sob demanda para todo o Brasil.
-              </p>
-            </div>
-
-            <div className="space-y-2.5 text-sm">
-              <h3 className="font-display text-base font-semibold text-white">
-                Canais de Atendimento e Cotação
-              </h3>
-              <a
-                href={buildDirectQuoteWhatsAppUrl('Rodapé do Site')}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() =>
-                  trackFunnelEvent('whatsapp_click', {
-                    source: 'footer_whatsapp',
-                    channel: 'whatsapp',
-                  })
-                }
-                className="block text-[#34d399] hover:underline font-mono text-xs break-words"
-              >
-                Falar com a equipe (WhatsApp): {WHATSAPP_DISPLAY} ↗
-              </a>
-              <a
-                href="tel:+557189521165"
-                className="block text-slate-300 hover:text-white font-mono text-xs"
-              >
-                Central: {SECONDARY_PHONE_DISPLAY}
-              </a>
-            </div>
-
-            <div className="space-y-3 text-sm">
-              <h3 className="font-display text-base font-semibold text-white">
-                Horário de Atendimento
-              </h3>
-              <p className="text-slate-300 flex items-center gap-2 text-xs font-mono">
-                <Clock className="w-4 h-4 text-[#ea580c] shrink-0" />
-                <span>Segunda a Sexta, 08:00 às 18:00</span>
-              </p>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Atendimento especializado sob demanda para frotas, oficinas
-                mecânicas, empresas de engenharia e compradores em todo o
-                território nacional.
-              </p>
-            </div>
-          </div>
-
-          <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 font-mono text-[11px] sm:text-xs text-slate-400 text-center sm:text-left">
-            <span>
-              © {new Date().getFullYear()} TEM DE TUDO AUTO PEÇAS E SERVIÇOS LTDA
-            </span>
-            <div className="flex flex-wrap items-center justify-center gap-4">
-              <button
-                type="button"
-                data-testid="footer-privacy-modal-btn"
-                onClick={handleOpenPrivacyModal}
-                className="text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
-              >
-                Política de Privacidade (LGPD)
-              </button>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+              <span>
+                © {new Date().getFullYear()} TEM DE TUDO AUTO PEÇAS E SERVIÇOS LTDA
+              </span>
               <a
                 href="/privacidade"
                 data-testid="footer-privacy-route-link"
@@ -1315,71 +894,147 @@ export default function App() {
                   e.preventDefault();
                   handleNavigateToPrivacyPage();
                 }}
-                className="text-slate-400 hover:text-white transition-colors"
+                className="text-slate-300 hover:text-white underline underline-offset-4 transition-colors"
               >
-                /privacidade
+                Política de Privacidade
               </a>
             </div>
+          </ScrollReveal>
+        </footer>
+
+        {/* Mobile Sticky Conversion Bar (appears after Hero, hides automatically on #catalogo) */}
+        <AnimatePresence>
+          {showMobileStickyBar && (
+            <motion.div
+              key="mobile-sticky-bar"
+              data-testid="mobile-sticky-bar"
+              initial={{ y: 76, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 76, opacity: 0 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-slate-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-2xl"
+            >
+              <div className="grid grid-cols-2 gap-2.5 max-w-md mx-auto">
+                <a
+                  href="#catalogo"
+                  data-testid="mobile-sticky-quote-btn"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    trackFunnelEvent('quote_cta_click', {
+                      source: 'mobile_sticky_bar',
+                      channel: 'navigation',
+                    });
+                    scrollToQuoteForm('section-customer');
+                  }}
+                  className="min-h-[42px] px-3 py-2 rounded-lg bg-[#ea580c] active:bg-[#c2410c] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <span>Pedir Orçamento</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </a>
+
+                <a
+                  href={buildDirectQuoteWhatsAppUrl('Barra Fixa Mobile')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="mobile-sticky-whatsapp-btn"
+                  onClick={() =>
+                    trackFunnelEvent('whatsapp_click', {
+                      source: 'mobile_sticky_bar_whatsapp',
+                      channel: 'whatsapp',
+                    })
+                  }
+                  className="group min-h-[42px] px-3 py-2 rounded-lg bg-[#15803d] active:bg-[#166534] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <span
+                    className="relative inline-flex items-center justify-center w-4 h-4 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <span className="whatsapp-ring-pulse pointer-events-none absolute inset-0 rounded-full bg-emerald-200/55" />
+                    <MessageSquare className="whatsapp-icon-pulse relative z-10 w-3.5 h-3.5 shrink-0" />
+                  </span>
+                  <span>WhatsApp</span>
+                </a>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Floating WhatsApp Quick-Action Button on Desktop */}
+        <motion.a
+          href={buildDirectQuoteWhatsAppUrl('Botão Flutuante Desktop')}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="floating-whatsapp-button"
+          aria-label={`Falar com a equipe pelo WhatsApp (${WHATSAPP_DISPLAY})`}
+          title={`Falar no WhatsApp · ${WHATSAPP_DISPLAY}`}
+          initial={{ opacity: 0, y: 16, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.97 }}
+          onClick={() =>
+            trackFunnelEvent('whatsapp_click', {
+              source: 'floating_whatsapp_desktop',
+              channel: 'whatsapp',
+            })
+          }
+          className="group fixed bottom-6 right-6 z-40 hidden md:inline-flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white border border-emerald-400/25 shadow-lg shadow-emerald-950/20 hover:shadow-xl hover:shadow-emerald-950/25 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803d]"
+        >
+          <span
+            className="relative inline-flex items-center justify-center w-5 h-5 shrink-0"
+            aria-hidden="true"
+          >
+            <span className="whatsapp-ring-pulse pointer-events-none absolute inset-0 rounded-full bg-emerald-200/60" />
+            <MessageSquare className="whatsapp-icon-pulse relative z-10 w-[18px] h-[18px] shrink-0" />
+          </span>
+          <span>WhatsApp</span>
+        </motion.a>
+
+        {/* Floating 'Voltar ao topo' Button (visible only when scrollY > 500px) */}
+        <AnimatePresence>
+          {showBackToTop && (
+            <motion.button
+              key="back-to-top-button"
+              type="button"
+              data-testid="back-to-top-button"
+              aria-label="Voltar ao topo"
+              title="Voltar ao topo"
+              initial={{ opacity: 0, y: 18, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 18, scale: 0.92 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={handleScrollToTop}
+              className={`fixed right-4 sm:right-6 z-40 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900/95 hover:bg-[#ea580c] text-white border border-slate-700/80 hover:border-[#ea580c] shadow-lg backdrop-blur-sm text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ea580c] ${
+                showMobileStickyBar ? 'bottom-[74px] md:bottom-[82px]' : 'bottom-5 md:bottom-[82px]'
+              }`}
+            >
+              <ArrowUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Voltar ao topo</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Accessible LGPD Privacy Policy Modal */}
+        <PrivacyPolicyModal
+          isOpen={isPrivacyOpen}
+          onClose={() => setIsPrivacyOpen(false)}
+          onOpenFullPage={handleNavigateToPrivacyPage}
+        />
+
+        {/* Toast Notification */}
+        {toastMessage && (
+          <div
+            id="toast"
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] sm:w-auto max-w-md px-5 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm font-medium text-center shadow-xl"
+          >
+            {toastMessage}
           </div>
-        </div>
-      </footer>
-
-      {/* Accessible LGPD Privacy Policy Modal */}
-      <PrivacyPolicyModal
-        isOpen={isPrivacyOpen}
-        onClose={() => setIsPrivacyOpen(false)}
-        onOpenFullPage={handleNavigateToPrivacyPage}
-      />
-
-      {/* Quote Drawer Modal (Lazy-loaded on demand) */}
-      {isCartOpen && (
-        <Suspense fallback={null}>
-          <QuoteDialog
-            isOpen={isCartOpen}
-            focusManualInput={focusManualInModal}
-            onClose={() => setIsCartOpen(false)}
-            cart={cart}
-            onUpdateQuantity={handleUpdateCartQuantity}
-            onRemoveItem={handleRemoveCartItem}
-            onAddManualItem={handleAddManualItem}
-            onClearCart={() => setCart([])}
-            onSaveOrder={handleSaveOrder}
-            onSubmitSolicitacao={(input) => dataSync.submitSolicitacaoOrcamento(input)}
-            onToast={showToast}
-            vehicleInfo={vehicleInfo}
-            onUpdateVehicleInfo={setVehicleInfo}
-            onOpenPrivacyPolicy={handleOpenPrivacyModal}
-          />
-        </Suspense>
-      )}
-
-      {/* Floating Back to Top Button */}
-      {showBackToTop && !isCartOpen && (
-        <button
-          type="button"
-          id="back-to-top"
-          data-testid="back-to-top-btn"
-          aria-label="Voltar ao topo da página"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="group fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 min-h-[42px] inline-flex items-center gap-2 px-3 sm:px-3.5 py-2.5 sm:py-3 bg-[#071326]/95 hover:bg-[#ea580c] text-white border border-[#ea580c]/70 hover:border-[#ea580c] shadow-2xl font-mono text-xs font-bold tracking-wider transition-all cursor-pointer"
-        >
-          <ArrowUp className="w-4 h-4 text-[#ea580c] group-hover:text-white shrink-0 transition-colors" />
-          <span className="hidden sm:inline">Voltar ao Topo</span>
-          <span className="sm:hidden">Topo</span>
-        </button>
-      )}
-
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div
-          id="toast"
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] sm:w-auto max-w-md px-4 sm:px-5 py-3 bg-[#06281e] border border-[#10b981] text-white font-mono text-xs text-center shadow-2xl"
-        >
-          {toastMessage}
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </MotionConfig>
   );
 }

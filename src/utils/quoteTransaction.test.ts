@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ORDERS_DB_KEY,
+  PENDING_PROTOCOL_LABEL,
   WHATSAPP_NUMBER,
   buildProtocolFromId,
+  buildStructuredErpQuoteItems,
+  buildStructuredErpVehicle,
+  getDisplayProtocol,
 } from './catalogLogic';
 import {
   CloudOrderMirrorPayload,
@@ -339,10 +343,64 @@ test('10. Abertura do WhatsApp com dados corretos: preserva nome, telefone, veí
   assert.match(decoded, new RegExp(result.protocol));
   assert.match(decoded, /Transportadora Ideal Fictícia LTDA/);
   assert.match(decoded, /\(71\) 98888-7777/);
-  assert.match(decoded, /Modelo: Scania R450 Motor DC13 13L/);
-  assert.match(decoded, /Ano: 2022\/2023/);
-  assert.match(decoded, /Placa: ABC1D23/);
-  assert.match(decoded, /Chassi: 9BSR4X20001234567/);
+  assert.match(decoded, /Scania R450 Motor DC13 13L/);
+  assert.match(decoded, /Ano 2022\/2023/);
+  assert.match(decoded, /Placa ABC1D23/);
+  assert.match(decoded, /Chassi 9BSR4X20001234567/);
   assert.match(decoded, /• 1\. Mangueira Hidráulica Alta Pressão 2SN 1\/2 pol \(Qtd: 3\)/);
   assert.match(decoded, /• 2\. Válvula Pneumática Pedal de Freio \(Qtd: 2\)/);
 });
+
+test('11. Fallback offline exibe "Aguardando código" no WhatsApp e construtores ERP geram itens PC-AV/SVR-AV e veículo estruturado', async () => {
+  const { service } = createServiceFixture({ mode: 'network_fail' });
+  const pendingResult = await service.processQuoteTransaction(SAMPLE_VALID_INPUT);
+
+  assert.equal(pendingResult.persistedInDatabase, false);
+  const decodedPendingWa = decodeURIComponent(pendingResult.followUpWhatsappUrl.split('?text=')[1]);
+  assert.match(decodedPendingWa, new RegExp(PENDING_PROTOCOL_LABEL));
+  assert.ok(!decodedPendingWa.includes('#PED-2026-'));
+  assert.equal(getDisplayProtocol(pendingResult.protocol, false), 'Aguardando código');
+  assert.equal(getDisplayProtocol('#COT-0001', true), '#COT-0001');
+
+  const erpItems = buildStructuredErpQuoteItems(
+    [
+      { name: 'Bomba de Óleo', description: 'Ref OEM 123', itemType: 'part', quantity: 2 },
+      { name: 'Prensagem Mangueira 2SN', itemType: 'service', quantity: 1 },
+    ],
+    'Fallback'
+  );
+  assert.deepEqual(erpItems, [
+    {
+      lineId: 'line-1',
+      itemType: 'part',
+      sku: 'PC-AV-01',
+      name: 'Bomba de Óleo',
+      description: 'Ref OEM 123',
+      quantity: 2,
+      unitPrice: 0,
+      madeToOrder: false,
+    },
+    {
+      lineId: 'line-2',
+      itemType: 'service',
+      sku: 'SVR-AV-01',
+      name: 'Prensagem Mangueira 2SN',
+      quantity: 1,
+      unitPrice: 0,
+      madeToOrder: true,
+    },
+  ]);
+
+  const erpVehicle = buildStructuredErpVehicle({
+    model: 'Hilux 2.8',
+    year: '2022',
+    plate: 'abc1d23',
+    chassis: '9bs123456',
+  });
+  assert.equal(erpVehicle.model, 'Hilux 2.8');
+  assert.equal(erpVehicle.year, '2022');
+  assert.equal(erpVehicle.licensePlate, 'ABC1D23');
+  assert.equal(erpVehicle.chassis, '9BS123456');
+  assert.match(erpVehicle.summary, /Hilux 2\.8/);
+});
+

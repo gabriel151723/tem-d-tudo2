@@ -7,6 +7,7 @@ import {
   WHATSAPP_DISPLAY,
   buildProtocolFromId,
   generateUid,
+  getDisplayProtocol,
 } from './catalogLogic';
 
 export interface QuotePdfPayload {
@@ -152,10 +153,14 @@ function drawHeader(doc: jsPDF, payload: QuotePdfPayload): void {
     align: 'center',
   });
 
+  const isConfirmedDb =
+    payload.syncState === 'synced' || payload.syncState === 'confirmed_db';
+  const displayProtocol = getDisplayProtocol(payload.protocol, isConfirmedDb);
+
   doc.setTextColor(255, 255, 255);
   doc.setFont('courier', 'bold');
-  doc.setFontSize(10);
-  doc.text(payload.protocol, boxX + boxWidth / 2, 21.2, { align: 'center' });
+  doc.setFontSize(isConfirmedDb ? 10 : 8.5);
+  doc.text(displayProtocol, boxX + boxWidth / 2, 21.2, { align: 'center' });
 
   let formattedDate = payload.createdAt;
   try {
@@ -175,8 +180,6 @@ function drawHeader(doc: jsPDF, payload: QuotePdfPayload): void {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.8);
   doc.text(`Registro: ${formattedDate}`, boxX + boxWidth / 2, 27.2, { align: 'center' });
-  const isConfirmedDb =
-    payload.syncState === 'synced' || payload.syncState === 'confirmed_db';
   const headerStatusText = isConfirmedDb
     ? 'Status: Confirmado no Banco / ERP'
     : payload.syncState === 'server_received' || payload.syncState === 'partial_sync'
@@ -502,7 +505,11 @@ export async function exportQuoteToPdf(payload: QuotePdfPayload): Promise<string
     drawFooter(doc, p, totalPages);
   }
 
-  const filename = buildQuotePdfFilename(payload.protocol, payload.customerName);
+  const filenameProtocol =
+    payload.syncState === 'synced' || payload.syncState === 'confirmed_db'
+      ? payload.protocol
+      : 'RASCUNHO';
+  const filename = buildQuotePdfFilename(filenameProtocol, payload.customerName);
   doc.save(filename);
   return filename;
 }

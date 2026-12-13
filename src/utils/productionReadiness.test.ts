@@ -620,12 +620,13 @@ describe('MISSÃO 06/06 — Auditoria Integral, Testes de Regressão e Readiness
     assert.equal(orderPdf.protocol, '#PED-2026-ORD00001');
   });
 
-  it('7. Garantia Legal CDC: card de Garantia de Fábrica e Procedência exibe cláusula do Art. 26, II (90 dias)', () => {
+  it('7. Confiança, Empresas, Licitações e Garantia Legal: seção institucional exibe NF-e, atendimento a órgãos públicos e garantia legal de 90 dias sem 3D pesado', () => {
     const appSource = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf-8');
-    assert.ok(appSource.includes('Garantia de Fábrica e Procedência'));
-    assert.ok(appSource.includes('Lei nº 8.078/1990'));
-    assert.ok(appSource.includes('Art. 26, inciso II'));
-    assert.ok(appSource.includes('garantia legal mínima de 90 dias'));
-    assert.ok(appSource.includes('produtos duráveis'));
+    assert.ok(appSource.includes('Frotas e Empresas (PJ)'));
+    assert.ok(appSource.includes('Oficinas e Mecânicos'));
+    assert.ok(appSource.includes('Órgãos Públicos e Licitações'));
+    assert.ok(appSource.includes('Nota Fiscal (NF-e)'));
+    assert.ok(appSource.includes('garantia legal de 90 dias'));
+    assert.ok(!appSource.includes('FullSiteScene3D'), 'Landing page não deve montar cena 3D pesada');
   });
 });

@@ -129,9 +129,13 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react(), tailwindcss(), createDynamicSeoHtmlPlugin(siteOrigin)],
     define,
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(rootDir, '.'),
       },
+    },
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'react/jsx-runtime', 'motion/react'],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

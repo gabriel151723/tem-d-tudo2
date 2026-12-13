@@ -156,13 +156,13 @@ test('Acessibilidade WCAG & CRO: Formulários possuem aria-invalid, aria-describ
   // CatalogSection ARIA and CRO checks
   assert.match(catalogSection, /aria-invalid=\{Boolean\(nameError\)\}/);
   assert.match(catalogSection, /aria-describedby=\{nameError \? 'section-customer-error' : undefined\}/);
-  assert.match(catalogSection, /id="section-customer-error"\s+role="alert"/);
-  assert.match(catalogSection, /id="section-phone-error"\s+role="alert"/);
-  assert.match(catalogSection, /id="section-vehicle-error"\s+role="alert"/);
-  assert.match(catalogSection, /id="section-notes-error"\s+role="alert"/);
-  assert.match(catalogSection, /TRANSPARÊNCIA E PRIVACIDADE \(LGPD\):/);
+  assert.match(catalogSection, /id="section-customer-error"[\s\S]*?role="alert"/);
+  assert.match(catalogSection, /id="section-phone-error"[\s\S]*?role="alert"/);
+  assert.match(catalogSection, /id="section-vehicle-error"[\s\S]*?role="alert"/);
+  assert.match(catalogSection, /id="section-notes-error"[\s\S]*?role="alert"/);
   assert.match(catalogSection, /Ler Política de Privacidade \(LGPD\)/);
-  assert.match(catalogSection, /ATALHOS DE SEGMENTO \/ APLICAÇÃO/);
+  assert.match(catalogSection, /Selecionar segmento de aplicação/);
+  assert.match(catalogSection, /Informar Placa ou Chassi \(opcional\)/);
 
   // QuoteDialog ARIA and CRO checks
   assert.match(quoteDialog, /aria-invalid=\{Boolean\(nameError\)\}/);

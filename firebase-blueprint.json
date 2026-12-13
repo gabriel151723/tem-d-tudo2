@@ -242,9 +242,113 @@
       },
       "required": ["modelo", "ano"]
     },
+    "StructuredErpVehicle": {
+      "title": "StructuredErpVehicle",
+      "description": "Structured vehicle identification map aligned with the ERP contract",
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Formatted vehicle summary",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "model": {
+          "type": "string",
+          "description": "Vehicle or machine make, model and engine",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "year": {
+          "type": "string",
+          "description": "Vehicle or machine year",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "licensePlate": {
+          "type": "string",
+          "description": "Optional vehicle license plate",
+          "maxLength": 20
+        },
+        "chassis": {
+          "type": "string",
+          "description": "Optional vehicle chassis or serial number",
+          "maxLength": 40
+        }
+      },
+      "required": ["summary", "model", "year"]
+    },
+    "StructuredErpQuoteItem": {
+      "title": "StructuredErpQuoteItem",
+      "description": "Structured part or service line item aligned with the ERP pricing workflow",
+      "type": "object",
+      "properties": {
+        "lineId": {
+          "type": "string",
+          "description": "Sequential line identifier (line-1, line-2...)",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "itemType": {
+          "type": "string",
+          "description": "Whether the item is a part or a pressing/assembly service",
+          "enum": ["part", "service"],
+          "maxLength": 16
+        },
+        "sku": {
+          "type": "string",
+          "description": "Sequential SKU (PC-AV-01 or SVR-AV-01)",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "description": "Short item name",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional technical note, OEM reference, or dimension",
+          "maxLength": 500
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Requested integer quantity (1..999)"
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Initial unit price (0 on quote creation; filled by ERP operator)"
+        },
+        "madeToOrder": {
+          "type": "boolean",
+          "description": "True for custom pressing/assembly services"
+        }
+      },
+      "required": ["lineId", "itemType", "sku", "name", "quantity", "unitPrice", "madeToOrder"]
+    },
+    "ErpQuoteCounter": {
+      "title": "ErpQuoteCounter",
+      "description": "Atomic sequential counter document at /erp_metadata/quote_counter generating #COT-0001 codes",
+      "type": "object",
+      "properties": {
+        "lastCode": {
+          "type": "number",
+          "description": "Monotonically increasing positive integer sequence counter"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp of last counter increment",
+          "minLength": 10,
+          "maxLength": 64
+        }
+      },
+      "required": ["lastCode", "updatedAt"]
+    },
     "SolicitacaoOrcamento": {
       "title": "SolicitacaoOrcamento",
-      "description": "On-demand quote request persisted atomically by server backend (Admin SDK); direct public client writes blocked; read/update restricted to verified admins; physical delete permanently disabled",
+      "description": "On-demand quote request persisted atomically via server Admin SDK or schema-validated client Web SDK transaction; read/update restricted to verified admins; physical delete permanently disabled",
       "type": "object",
       "properties": {
         "cliente": {
@@ -283,7 +387,7 @@
         },
         "protocolo": {
           "type": "string",
-          "description": "Canonical protocol reference shared between site and ERP",
+          "description": "Canonical sequential protocol shared between site and ERP (#COT-0001)",
           "maxLength": 40
         },
         "proposta": {
@@ -298,12 +402,36 @@
         },
         "origem": {
           "type": "string",
-          "description": "Immutable origin identifier written by the server backend (e.g. site-tem-d-tudo)",
+          "description": "Immutable origin identifier (site_landing)",
           "maxLength": 64
+        },
+        "origin": {
+          "type": "string",
+          "description": "Immutable ERP origin identifier (site_landing)",
+          "maxLength": 64
+        },
+        "cityState": {
+          "type": "string",
+          "description": "Customer city and state formatted as Cidade/UF",
+          "maxLength": 100
+        },
+        "vehicle": {
+          "type": "object",
+          "$ref": "#/entities/StructuredErpVehicle",
+          "description": "Structured vehicle identification map for ERP"
+        },
+        "rawPartsText": {
+          "type": "string",
+          "description": "Raw human-readable summary of requested parts and services",
+          "maxLength": 4000
+        },
+        "items": {
+          "type": "array",
+          "description": "Structured list of requested parts and services (1..100 items)"
         },
         "idempotencyKey": {
           "type": "string",
-          "description": "Immutable server-assigned persistent idempotency key linking this quote to /quote_idempotency",
+          "description": "Immutable persistent idempotency key linking this quote",
           "maxLength": 128
         },
         "valor_total": {
@@ -436,13 +564,19 @@
       "schema": {
         "$ref": "#/entities/Order"
       },
-      "description": "Customer quote orders persisted atomically by the server backend (Firebase Admin SDK); direct public writes blocked; admin-only read/update; physical delete disabled"
+      "description": "Customer quote orders created with strict initial schema validation; admin-only read/update; physical delete disabled"
     },
     "/solicitacoes_orcamento/{solicitacaoId}": {
       "schema": {
         "$ref": "#/entities/SolicitacaoOrcamento"
       },
-      "description": "On-demand quote requests persisted atomically by the server backend (Firebase Admin SDK); direct public writes blocked; admin-only read/update; physical delete disabled"
+      "description": "On-demand quote requests created with strict initial schema validation and structured ERP items; admin-only read/update; physical delete disabled"
+    },
+    "/erp_metadata/{docId}": {
+      "schema": {
+        "$ref": "#/entities/ErpQuoteCounter"
+      },
+      "description": "Shared ERP metadata; quote_counter supports strictly monotonic +1 atomic allocation for #COT-0001 sequence; delete disabled"
     },
     "/quote_idempotency/{idempotencyKey}": {
       "schema": {

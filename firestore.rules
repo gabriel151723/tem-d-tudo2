@@ -123,12 +123,46 @@ service cloud.firestore {
         veiculo.ano is string && veiculo.ano.size() >= 1 && veiculo.ano.size() <= 40;
     }
 
+    function isValidStructuredVehicle(vehicle) {
+      return vehicle is map &&
+        vehicle.keys().hasAll(['summary', 'model', 'year']) &&
+        vehicle.keys().hasOnly(['summary', 'model', 'year', 'licensePlate', 'chassis']) &&
+        vehicle.summary is string && vehicle.summary.size() >= 1 && vehicle.summary.size() <= 240 &&
+        vehicle.model is string && vehicle.model.size() >= 1 && vehicle.model.size() <= 160 &&
+        vehicle.year is string && vehicle.year.size() >= 1 && vehicle.year.size() <= 40 &&
+        (!('licensePlate' in vehicle) || (vehicle.licensePlate is string && vehicle.licensePlate.size() <= 20)) &&
+        (!('chassis' in vehicle) || (vehicle.chassis is string && vehicle.chassis.size() <= 40));
+    }
+
+    function isValidStructuredQuoteItemCreate(item) {
+      return item is map &&
+        item.keys().hasAll(['lineId', 'itemType', 'sku', 'name', 'quantity', 'unitPrice', 'madeToOrder']) &&
+        item.keys().hasOnly(['lineId', 'itemType', 'sku', 'name', 'description', 'quantity', 'unitPrice', 'madeToOrder']) &&
+        item.lineId is string && item.lineId.size() >= 1 && item.lineId.size() <= 40 &&
+        item.itemType is string && item.itemType.size() <= 16 && item.itemType in ['part', 'service'] &&
+        item.sku is string && item.sku.size() >= 1 && item.sku.size() <= 64 &&
+        item.name is string && item.name.size() >= 2 && item.name.size() <= 200 &&
+        (!('description' in item) || (item.description is string && item.description.size() <= 500)) &&
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 999 &&
+        item.unitPrice is number && item.unitPrice == 0 &&
+        item.madeToOrder is bool;
+    }
+
+    function isValidQuoteCounter(data) {
+      return data is map &&
+        data.keys().hasAll(['lastCode', 'updatedAt']) &&
+        data.keys().hasOnly(['lastCode', 'updatedAt']) &&
+        data.lastCode is int && data.lastCode >= 1 && data.lastCode <= 9999999 &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
+    }
+
     function isValidSolicitacaoCreate(data) {
       return data is map &&
         data.keys().hasAll(['cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao']) &&
         data.keys().hasOnly([
           'cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao',
-          'protocolo', 'origem', 'idempotencyKey'
+          'protocolo', 'origem', 'origin', 'cityState', 'vehicle',
+          'rawPartsText', 'items', 'idempotencyKey'
         ]) &&
         isValidClienteMap(data.cliente) &&
         isValidVeiculoMap(data.veiculo) &&
@@ -138,6 +172,11 @@ service cloud.firestore {
         data.data_criacao is timestamp &&
         (!('protocolo' in data) || (data.protocolo is string && data.protocolo.size() <= 40)) &&
         (!('origem' in data) || (data.origem is string && data.origem.size() <= 64)) &&
+        (!('origin' in data) || (data.origin is string && data.origin.size() <= 64)) &&
+        (!('cityState' in data) || (data.cityState is string && data.cityState.size() <= 100)) &&
+        (!('vehicle' in data) || isValidStructuredVehicle(data.vehicle)) &&
+        (!('rawPartsText' in data) || (data.rawPartsText is string && data.rawPartsText.size() <= 4000)) &&
+        (!('items' in data) || (data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && isValidStructuredQuoteItemCreate(data.items[0]))) &&
         (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128));
     }
 
@@ -146,7 +185,8 @@ service cloud.firestore {
         data.keys().hasAll(['cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao']) &&
         data.keys().hasOnly([
           'cliente', 'veiculo', 'peca_solicitada', 'status', 'data_criacao',
-          'protocolo', 'proposta', 'observacoes', 'origem', 'idempotencyKey',
+          'protocolo', 'proposta', 'observacoes', 'origem', 'origin', 'cityState',
+          'vehicle', 'rawPartsText', 'items', 'idempotencyKey',
           'valor_total', 'proposta_enviada_em', 'proposta_enviada_canal',
           'aprovado_em', 'venda_id', 'updatedAt'
         ]) &&
@@ -167,6 +207,11 @@ service cloud.firestore {
         (!('proposta' in data) || (data.proposta is string && data.proposta.size() <= 2000)) &&
         (!('observacoes' in data) || (data.observacoes is string && data.observacoes.size() <= 2000)) &&
         (!('origem' in data) || (data.origem is string && data.origem.size() <= 64)) &&
+        (!('origin' in data) || (data.origin is string && data.origin.size() <= 64)) &&
+        (!('cityState' in data) || (data.cityState is string && data.cityState.size() <= 100)) &&
+        (!('vehicle' in data) || isValidStructuredVehicle(data.vehicle)) &&
+        (!('rawPartsText' in data) || (data.rawPartsText is string && data.rawPartsText.size() <= 4000)) &&
+        (!('items' in data) || (data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map)) &&
         (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
         (!('valor_total' in data) || (data.valor_total is number && data.valor_total >= 0 && data.valor_total <= 100000000)) &&
         (!('proposta_enviada_em' in data) || (data.proposta_enviada_em is string && data.proposta_enviada_em.size() <= 64)) &&
@@ -247,18 +292,21 @@ service cloud.firestore {
       allow get: if isAdmin() && isValidId(solicitacaoId);
       allow list: if isAdmin();
       // Public quote creation is strictly schema-validated (exact allowlisted keys,
-      // status locked to 'pendente', server timestamp enforced, zero public reads).
+      // structured ERP items with unitPrice == 0, status locked to 'pendente',
+      // server timestamp enforced, zero public reads).
       allow create: if isValidId(solicitacaoId) && isValidSolicitacaoCreate(incoming()) &&
         incoming().status == 'pendente' &&
         incoming().data_criacao == request.time;
       allow update: if isAdmin() && isValidId(solicitacaoId) && isValidSolicitacaoUpdate(incoming()) &&
         incoming().data_criacao == existing().data_criacao &&
         (!('origem' in existing()) || incoming().origem == existing().origem) &&
+        (!('origin' in existing()) || incoming().origin == existing().origin) &&
         (!('idempotencyKey' in existing()) || incoming().idempotencyKey == existing().idempotencyKey) &&
         existing().status != 'concluido' &&
         existing().status != 'cancelado' &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'peca_solicitada', 'cliente', 'veiculo', 'protocolo',
+          'cityState', 'vehicle', 'rawPartsText', 'items',
           'proposta', 'observacoes', 'valor_total', 'proposta_enviada_em',
           'proposta_enviada_canal', 'aprovado_em', 'venda_id', 'updatedAt'
         ]);
@@ -268,7 +316,7 @@ service cloud.firestore {
 
     // =========================================================================
     // COLLECTIONS 5 & 6: Server-Only Persistent Idempotency & Rate-Limit Stores
-    // (Accessed exclusively via Firebase Admin SDK on backend /api/quotes/*)
+    // (Firebase Admin SDK Only)
     // =========================================================================
     match /quote_idempotency/{idempotencyKey} {
       allow read, write: if false;
@@ -279,7 +327,27 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION 7: /test/{testId} (Read-Only Connection Diagnostic)
+    // COLLECTION 7: /erp_metadata/{docId} (Monotonic Sequential #COT-0001 Counter)
+    // =========================================================================
+    match /erp_metadata/{docId} {
+      allow get: if isValidId(docId) && (docId == 'quote_counter' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && isValidQuoteCounter(incoming()) &&
+        docId == 'quote_counter' && (
+          isAdmin() ||
+          incoming().lastCode == 1
+        );
+      allow update: if isValidId(docId) && isValidQuoteCounter(incoming()) &&
+        docId == 'quote_counter' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastCode', 'updatedAt']) && (
+          isAdmin() ||
+          (existing().lastCode is int && incoming().lastCode == existing().lastCode + 1)
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 8: /test/{testId} (Read-Only Connection Diagnostic)
     // =========================================================================
     match /test/{testId} {
       allow get: if testId == 'connection';

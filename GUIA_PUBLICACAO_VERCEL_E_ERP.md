@@ -12,12 +12,13 @@ Entre no projeto na Vercel → **Settings** → **Environments** (ou **Environme
 
 1. `FIREBASE_PROJECT_ID` — ID do projeto Firebase (`amazing-descent-8bvhw`).
 2. `FIREBASE_DATABASE_ID` — Nome do banco Firestore (`ai-studio-mangueirasengenh-32e9732f-8e30-4eaf-bc45-b518026cd7f1`).
-3. `FIREBASE_API_KEY` — Chave Web do aplicativo Firebase (para projetos nível Starter, sem precisar de chave privada).
-4. `FIREBASE_APP_ID` — ID do aplicativo Web Firebase.
+3. `FIREBASE_API_KEY` — Chave Web do aplicativo Firebase (disponível nas configurações do projeto no Firebase Console; permite gravação direta pelo navegador no plano Starter, já gerando `#COT-0001` e itens estruturados do ERP).
+4. `FIREBASE_APP_ID` — ID do aplicativo Web Firebase (disponível no Firebase Console).
 5. `APP_URL` — O endereço oficial do seu site (ex.: `https://seusite.com.br`).
 6. `QUOTE_RATE_LIMIT_SALT` — Qualquer frase longa e secreta para proteger contra spam.
+7. `VITE_GTM_ID` *(opcional)* — ID do Google Tag Manager (ex.: `GTM-XXXXXXX`) caso queira ativar o tracking de eventos no `dataLayer`.
 
-*(Se no futuro você fizer upgrade do projeto Firebase para o plano Blaze pago, também pode adicionar `FIREBASE_SERVICE_ACCOUNT_JSON` para gravação direta pelo servidor.)*
+*(Os dois caminhos — navegador no plano Starter e servidor com `FIREBASE_SERVICE_ACCOUNT_JSON` no plano Blaze — compartilham o mesmo contador `/erp_metadata/quote_counter`, geram `#COT-0001`, `#COT-0002`... e gravam os itens estruturados `PC-AV-01` / `SVR-AV-01` prontos para o ERP. Em caso de falha temporária de conexão, a tela amarela exibe `Aguardando código`.)*
 
 Depois de salvar, faça um **Redeploy** na aba **Deployments** para o site assumir as variáveis.
 

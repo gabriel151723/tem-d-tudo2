@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules DRAFT_firestore.rules",
     "test:rules:emulator": "tsx --test firestore.emulator.test.ts",
-    "test": "tsx --test src/utils/catalogLogic.test.ts firestore.rules.test.ts src/utils/quoteTransaction.test.ts src/three/engine3d.test.ts src/utils/seoAccessibility.test.ts src/utils/productionReadiness.test.ts src/utils/mission03Backend.test.ts src/utils/mission07SeoConversion.test.ts src/utils/mission08AuditContract.test.ts"
+    "test": "tsx --test src/utils/catalogLogic.test.ts firestore.rules.test.ts src/utils/quoteTransaction.test.ts src/three/engine3d.test.ts src/utils/seoAccessibility.test.ts src/utils/productionReadiness.test.ts src/utils/mission03Backend.test.ts src/utils/mission07SeoConversion.test.ts src/utils/mission08AuditContract.test.ts src/utils/clientsFilter.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
