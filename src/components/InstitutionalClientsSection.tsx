@@ -279,6 +279,7 @@ export const InstitutionalClientsSection: React.FC<InstitutionalClientsSectionPr
                         alt={`Logotipo oficial — ${client.name}`}
                         fallbackTitle={client.name}
                         loading="lazy"
+                        fetchPriority="low"
                         className={`max-h-full max-w-full w-auto h-auto object-contain transition-[transform,filter] duration-300 ease-out group-hover:scale-110 group-hover:brightness-105 group-hover:contrast-105 ${
                           client.surfaceTone === 'dark' ? 'rounded-md' : ''
                         }`}
@@ -352,7 +353,8 @@ export const InstitutionalClientsSection: React.FC<InstitutionalClientsSectionPr
                                     : ''
                                 }
                                 fallbackTitle={client.name}
-                                loading="eager"
+                                loading="lazy"
+                                fetchPriority="low"
                                 className={`max-h-full max-w-full w-auto h-auto object-contain transition-transform duration-200 group-hover:scale-[1.04] ${
                                   client.surfaceTone === 'dark' ? 'rounded-sm' : ''
                                 }`}

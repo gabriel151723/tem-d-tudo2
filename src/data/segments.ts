@@ -1,8 +1,8 @@
-import heroIndustrialPartsImg from '../assets/images/hero_industrial_parts_1796611840288.jpg';
-import segmentHeavyDieselImg from '../assets/images/segment_heavy_diesel_1796611841756.jpg';
-import segmentAgroYellowImg from '../assets/images/segment_agro_yellow_1796611841657.jpg';
-import segmentHydraulicHosesImg from '../assets/images/segment_hydraulic_hoses_1796611843790.jpg';
-import segmentLightMarineImg from '../assets/images/segment_light_marine_1796611844298.jpg';
+import heroIndustrialPartsImg from '../assets/images/hero_industrial_parts_1797196472971.webp';
+import segmentHeavyDieselImg from '../assets/images/segment_heavy_diesel_1796611841756.webp';
+import segmentAgroYellowImg from '../assets/images/segment_agro_yellow_1796611841657.webp';
+import segmentHydraulicHosesImg from '../assets/images/segment_hydraulic_hoses_1796611843790.webp';
+import segmentLightMarineImg from '../assets/images/segment_light_marine_1796611844298.webp';
 
 export type QuoteSegmentId =
   | 'linha-pesada'

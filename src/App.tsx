@@ -25,9 +25,11 @@ import { trackFunnelEvent } from './utils/conversionAnalytics';
 import { normalizeAppRoute, syncDocumentSeoMetadata } from './utils/seoRuntime';
 import { getBusinessHoursStatus } from './utils/businessHours';
 import { HERO_MEDIA, QUOTE_SEGMENTS, QuoteSegmentId } from './data/segments';
+import { FeaturedPartGalleryItem } from './data/featuredPartsGallery';
 import { INSTITUTIONAL_IDENTITY } from './data/institutional';
 import { Navbar } from './components/Navbar';
-import { CatalogSection } from './components/CatalogSection';
+import { CatalogSection, PrefilledPartRequest } from './components/CatalogSection';
+import { FeaturedPartsGallerySection } from './components/FeaturedPartsGallerySection';
 import { ResilientImage } from './components/ResilientImage';
 import { PrivacyPolicyModal, PrivacyPolicyPage } from './components/PrivacyPolicy';
 import { ScrollReveal } from './components/ScrollReveal';
@@ -114,6 +116,8 @@ export default function App() {
   const [selectedSegmentId, setSelectedSegmentId] =
     useState<QuoteSegmentId | null>(null);
   const [segmentPulseKey, setSegmentPulseKey] = useState(0);
+  const [prefilledPartRequest, setPrefilledPartRequest] =
+    useState<PrefilledPartRequest | null>(null);
   const [heroInView, setHeroInView] = useState(true);
   const [catalogInView, setCatalogInView] = useState(false);
   const [isFormFieldFocused, setIsFormFieldFocused] = useState(false);
@@ -322,6 +326,26 @@ export default function App() {
     [scrollToQuoteForm]
   );
 
+  const handleSelectGalleryPart = useCallback(
+    (part: FeaturedPartGalleryItem) => {
+      setSelectedSegmentId(part.segmentId);
+      setSegmentPulseKey((prev) => prev + 1);
+      setPrefilledPartRequest({
+        token: Date.now(),
+        description: part.quoteDescription,
+        itemType: part.quoteItemType,
+      });
+      trackFunnelEvent('quote_cta_click', {
+        source: `parts_gallery_${part.id}`,
+        channel: 'navigation',
+        segment: part.segmentLabel,
+      });
+      showToast(`Peça adicionada ao orçamento: ${part.title}`);
+      scrollToQuoteForm('section-vehicle-model');
+    },
+    [scrollToQuoteForm, showToast]
+  );
+
   const handleOpenPrivacyModal = useCallback(() => {
     setIsPrivacyOpen(true);
   }, []);
@@ -407,8 +431,15 @@ export default function App() {
                 animate="visible"
                 className="max-w-2xl space-y-5"
               >
-                <motion.p variants={HERO_ITEM} className="text-sm font-semibold text-orange-400">
-                  TEM DE TUDO Auto Peças e Serviços
+                <motion.p
+                  variants={HERO_ITEM}
+                  className="inline-flex flex-wrap items-center gap-y-1 text-sm font-semibold text-orange-400"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="hero-eyebrow-dot mr-2 inline-block w-2 h-2 rounded-full bg-orange-400 shrink-0"
+                  />
+                  <span>TEM DE TUDO Auto Peças e Serviços</span>
                   <span className="mx-2 text-slate-500" aria-hidden="true">
                     ·
                   </span>
@@ -435,15 +466,25 @@ export default function App() {
                 <motion.div
                   variants={HERO_ITEM}
                   data-testid="hero-parts-condition-highlight"
-                  className="max-w-xl rounded-xl bg-slate-900/80 border border-orange-500/35 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10"
+                  className="hero-info-card relative overflow-hidden max-w-xl rounded-xl bg-slate-900/80 border border-orange-500/35 backdrop-blur-sm grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/10 transition-colors duration-300"
                 >
+                  {/* Subtle periodic warm sheen sweep */}
+                  <span
+                    aria-hidden="true"
+                    className="hero-info-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-orange-200/15 to-transparent"
+                  />
                   {INSTITUTIONAL_IDENTITY.partsOfferings.map((offering) => (
-                    <div key={offering.id} className="px-4 py-3 space-y-1">
+                    <div
+                      key={offering.id}
+                      className="group/offering relative z-10 px-4 py-3 space-y-1 transition-colors duration-300 hover:bg-white/[0.04]"
+                    >
                       <p className="font-display text-sm font-bold text-white tracking-tight flex items-baseline gap-2">
-                        <span className="text-orange-400 tabular-nums text-xs font-semibold">
+                        <span className="text-orange-400 group-hover/offering:text-orange-300 tabular-nums text-xs font-semibold transition-colors">
                           {offering.code}
                         </span>
-                        <span>{offering.title}</span>
+                        <span className="group-hover/offering:text-orange-50 transition-colors">
+                          {offering.title}
+                        </span>
                       </p>
                       <p className="text-xs text-slate-300 leading-snug">
                         {offering.heroCaption}
@@ -496,20 +537,44 @@ export default function App() {
                 </motion.div>
               </motion.div>
 
-              {/* Clean Credibility Bar (No pills, crisp unboxed typography) */}
+              {/* Clean Credibility Bar with subtle sequential highlight wave */}
               <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45, delay: 0.35 }}
-                className="mt-10 sm:mt-16 pt-6 border-t border-white/15 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2.5 text-xs sm:text-sm text-slate-200"
+                className="mt-10 sm:mt-16 pt-6 border-t border-white/15 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-5 gap-y-2.5 text-xs sm:text-sm text-slate-200"
               >
-                <span>Salvador/BA</span>
-                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
-                <span>Envio para todo o Brasil</span>
-                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
-                <span>Nota Fiscal (NF-e)</span>
-                <span className="hidden sm:inline text-slate-500" aria-hidden="true">·</span>
-                <span>Frotas, Oficinas e Órgãos Públicos</span>
+                <span className="hero-credibility-item hero-credibility-delay-0 inline-flex items-center gap-2 transition-colors hover:text-white">
+                  <span
+                    aria-hidden="true"
+                    className="hero-credibility-dot hero-credibility-delay-0 w-1.5 h-1.5 rounded-full bg-orange-400/50 shrink-0"
+                  />
+                  <span>Salvador/BA</span>
+                </span>
+                <span className="hidden sm:inline text-slate-600" aria-hidden="true">·</span>
+                <span className="hero-credibility-item hero-credibility-delay-1 inline-flex items-center gap-2 transition-colors hover:text-white">
+                  <span
+                    aria-hidden="true"
+                    className="hero-credibility-dot hero-credibility-delay-1 w-1.5 h-1.5 rounded-full bg-orange-400/50 shrink-0"
+                  />
+                  <span>Envio para todo o Brasil</span>
+                </span>
+                <span className="hidden sm:inline text-slate-600" aria-hidden="true">·</span>
+                <span className="hero-credibility-item hero-credibility-delay-2 inline-flex items-center gap-2 transition-colors hover:text-white">
+                  <span
+                    aria-hidden="true"
+                    className="hero-credibility-dot hero-credibility-delay-2 w-1.5 h-1.5 rounded-full bg-orange-400/50 shrink-0"
+                  />
+                  <span>Nota Fiscal (NF-e)</span>
+                </span>
+                <span className="hidden sm:inline text-slate-600" aria-hidden="true">·</span>
+                <span className="hero-credibility-item hero-credibility-delay-3 inline-flex items-center gap-2 transition-colors hover:text-white">
+                  <span
+                    aria-hidden="true"
+                    className="hero-credibility-dot hero-credibility-delay-3 w-1.5 h-1.5 rounded-full bg-orange-400/50 shrink-0"
+                  />
+                  <span>Frotas, Oficinas e Órgãos Públicos</span>
+                </span>
               </motion.div>
             </div>
           </section>
@@ -631,6 +696,9 @@ export default function App() {
             </ScrollReveal>
           </section>
 
+          {/* 2B. GALERIA VISUAL — PEÇAS MAIS COTADAS */}
+          <FeaturedPartsGallerySection onQuotePart={handleSelectGalleryPart} />
+
           {/* 3. COMO FUNCIONA */}
           <section
             id="como-funciona"
@@ -676,7 +744,7 @@ export default function App() {
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.2 }}
                       transition={{ duration: 0.4, delay: idx * 0.1 }}
-                      className="rounded-xl bg-white border border-slate-200 p-6 space-y-3 shadow-xs"
+                      className="rounded-xl bg-white border border-slate-200 p-6 space-y-3 shadow-xs hover:border-orange-300/80 hover:shadow-md hover:-translate-y-0.5 transition-all duration-300"
                     >
                       <span className="inline-flex items-center justify-center font-display text-2xl font-extrabold text-[#ea580c] tabular-nums">
                         {step.number}
@@ -703,6 +771,7 @@ export default function App() {
             onUpdateVehicleInfo={setVehicleInfo}
             onOpenPrivacyPolicy={handleOpenPrivacyModal}
             segmentPulseKey={segmentPulseKey}
+            prefilledPartRequest={prefilledPartRequest}
           />
 
           {/* 5. CONFIANÇA, EMPRESAS & LICITAÇÕES PÚBLICAS */}
@@ -780,7 +849,7 @@ export default function App() {
                         whileInView={{ opacity: 1, y: 0 }}
                         viewport={{ once: true, amount: 0.2 }}
                         transition={{ duration: 0.4, delay: idx * 0.07 }}
-                        className="rounded-xl bg-slate-800/70 border border-slate-700/80 p-6 flex items-start gap-4"
+                        className="rounded-xl bg-slate-800/70 border border-slate-700/80 p-6 flex items-start gap-4 hover:border-orange-500/45 hover:bg-slate-800/90 hover:-translate-y-0.5 transition-all duration-300"
                       >
                         <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-orange-400 shrink-0">
                           <Icon className="w-5 h-5" aria-hidden="true" />

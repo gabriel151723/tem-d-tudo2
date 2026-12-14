@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 
 interface ResilientImageProps {
@@ -18,7 +18,23 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
   loading = 'lazy',
   fetchPriority = 'auto',
 }) => {
+  const isImmediate = fetchPriority === 'high';
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(isImmediate);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    setFailed(false);
+    if (isImmediate) {
+      setLoaded(true);
+      return;
+    }
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src, isImmediate]);
 
   if (failed || !src) {
     return (
@@ -37,14 +53,22 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
 
   return (
     <img
+      ref={imgRef}
       src={src}
       alt={alt}
       loading={loading}
-      decoding="async"
+      decoding={isImmediate ? 'sync' : 'async'}
       fetchPriority={fetchPriority}
       referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={className}
+      className={`${className}${
+        isImmediate
+          ? ''
+          : ` transition-[opacity,transform,filter] duration-300 ease-out ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`
+      }`}
     />
   );
 };

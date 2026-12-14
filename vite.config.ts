@@ -14,16 +14,28 @@ const rootDir =
 function createDynamicSeoHtmlPlugin(siteOrigin: string): Plugin {
   return {
     name: 'temdtudo-dynamic-seo-html',
-    transformIndexHtml(html) {
+    transformIndexHtml(html, ctx) {
       const cleanOrigin = siteOrigin.replace(/\/+$/, '');
       const canonicalHref = cleanOrigin ? `${cleanOrigin}/` : '/';
       const ogImageHref = cleanOrigin
         ? `${cleanOrigin}/og-share-card.jpg`
         : '/og-share-card.jpg';
 
-      return html
+      let transformed = html
         .replace(/__SITE_CANONICAL_URL__/g, canonicalHref)
         .replace(/__SITE_OG_IMAGE_URL__/g, ogImageHref);
+
+      if (ctx.bundle) {
+        const heroAssetKey = Object.keys(ctx.bundle).find((fileName) =>
+          /^assets\/hero_industrial_parts_.*\.webp$/i.test(fileName)
+        );
+        if (heroAssetKey) {
+          const preloadTag = `    <link rel="preload" as="image" type="image/webp" href="/${heroAssetKey}" fetchpriority="high" />\n  </head>`;
+          transformed = transformed.replace('  </head>', preloadTag);
+        }
+      }
+
+      return transformed;
     },
   };
 }

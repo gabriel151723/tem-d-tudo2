@@ -163,6 +163,118 @@
   animation-play-state: paused;
 }
 
+@keyframes hero-info-sheen {
+  0%, 62% {
+    transform: translate3d(-140%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  70% {
+    opacity: 0.75;
+  }
+  92% {
+    transform: translate3d(290%, 0, 0) skewX(-18deg);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(290%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes hero-info-border-glow {
+  0%, 100% {
+    border-color: rgba(249, 115, 22, 0.34);
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0);
+  }
+  50% {
+    border-color: rgba(251, 146, 60, 0.62);
+    box-shadow: 0 8px 28px -12px rgba(234, 88, 12, 0.32);
+  }
+}
+
+@keyframes hero-tag-wave {
+  0%, 26%, 100% {
+    color: rgba(226, 232, 240, 0.88);
+    transform: translate3d(0, 0, 0);
+  }
+  10%, 18% {
+    color: #ffffff;
+    transform: translate3d(0, -1px, 0);
+  }
+}
+
+@keyframes hero-tag-dot-wave {
+  0%, 26%, 100% {
+    background-color: rgba(251, 146, 60, 0.45);
+    box-shadow: 0 0 0 0 rgba(251, 146, 60, 0);
+    transform: scale(1);
+  }
+  10%, 18% {
+    background-color: #fb923c;
+    box-shadow: 0 0 10px 2px rgba(251, 146, 60, 0.55);
+    transform: scale(1.25);
+  }
+}
+
+@keyframes hero-eyebrow-dot {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.45);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+    box-shadow: 0 0 0 5px rgba(251, 146, 60, 0);
+  }
+}
+
+.hero-info-card {
+  animation: hero-info-border-glow 6.5s ease-in-out infinite;
+}
+
+.hero-info-sheen {
+  will-change: transform, opacity;
+  animation: hero-info-sheen 6.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.hero-info-card:hover .hero-info-sheen {
+  animation-play-state: paused;
+}
+
+.hero-eyebrow-dot {
+  animation: hero-eyebrow-dot 3.2s ease-in-out infinite;
+}
+
+.hero-credibility-item {
+  animation: hero-tag-wave 8.8s ease-in-out infinite;
+}
+
+.hero-credibility-dot {
+  animation: hero-tag-dot-wave 8.8s ease-in-out infinite;
+}
+
+.hero-credibility-delay-0 {
+  animation-delay: 0s;
+}
+
+.hero-credibility-delay-1 {
+  animation-delay: 2.2s;
+}
+
+.hero-credibility-delay-2 {
+  animation-delay: 4.4s;
+}
+
+.hero-credibility-delay-3 {
+  animation-delay: 6.6s;
+}
+
+.hero-credibility-item:hover,
+.hero-credibility-item:hover .hero-credibility-dot {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -177,7 +289,12 @@
     overflow-x: auto;
   }
   .clients-marquee-track,
-  .brands-marquee-track {
+  .brands-marquee-track,
+  .hero-info-card,
+  .hero-info-sheen,
+  .hero-eyebrow-dot,
+  .hero-credibility-item,
+  .hero-credibility-dot {
     animation: none;
   }
 }

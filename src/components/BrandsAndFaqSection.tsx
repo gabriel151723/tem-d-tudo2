@@ -375,7 +375,8 @@ export const SupportedBrandsStrip: React.FC<SupportedBrandsStripProps> = React.m
                       src={brand.image}
                       alt={`Logotipo oficial — ${brand.name}`}
                       fallbackTitle={brand.name}
-                      loading="eager"
+                      loading="lazy"
+                      fetchPriority="low"
                       className="max-h-full max-w-full w-auto h-auto object-contain transition-[transform,filter] duration-300 ease-out group-hover:scale-110 group-hover:brightness-105 group-hover:contrast-105"
                     />
                   </div>
@@ -436,7 +437,8 @@ export const SupportedBrandsStrip: React.FC<SupportedBrandsStripProps> = React.m
                             src={brand.image}
                             alt={loopIndex === 0 ? `Logotipo oficial — ${brand.name}` : ''}
                             fallbackTitle={brand.name}
-                            loading="eager"
+                            loading="lazy"
+                            fetchPriority="low"
                             className="max-h-full max-w-full w-auto h-auto object-contain transition-transform duration-200 group-hover:scale-[1.04]"
                           />
                         </div>

@@ -57,6 +57,7 @@ import {
   getSegmentById,
 } from '../data/segments';
 import { ScrollReveal } from './ScrollReveal';
+import { QuoteStatusTracker } from './QuoteStatusTracker';
 import {
   HOSE_BRAID_OPTIONS,
   HOSE_DIAMETER_OPTIONS,
@@ -108,6 +109,12 @@ interface VehicleFormEntry {
   additionalParts: AdditionalPartEntry[];
 }
 
+export interface PrefilledPartRequest {
+  token: number;
+  description: string;
+  itemType: QuoteItemType;
+}
+
 interface CatalogSectionProps {
   onToast: (msg: string) => void;
   selectedSegmentId: QuoteSegmentId | null;
@@ -116,6 +123,7 @@ interface CatalogSectionProps {
   onUpdateVehicleInfo: (info: VehicleIdentification) => void;
   onOpenPrivacyPolicy?: () => void;
   segmentPulseKey?: number;
+  prefilledPartRequest?: PrefilledPartRequest | null;
 }
 
 function createVehicleEntry(
@@ -199,6 +207,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
   onUpdateVehicleInfo,
   onOpenPrivacyPolicy,
   segmentPulseKey = 0,
+  prefilledPartRequest = null,
 }) => {
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
@@ -223,6 +232,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [copiedProtocol, setCopiedProtocol] = useState(false);
   const [copiedSummaryId, setCopiedSummaryId] = useState<string | null>(null);
+  const [whatsappOpenedForDocId, setWhatsappOpenedForDocId] = useState<string | null>(null);
   const [restoredDraftNotice, setRestoredDraftNotice] = useState<boolean>(() =>
     Boolean(
       vehicleInfo.model.trim() ||
@@ -245,6 +255,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
   const inFlightRef = useRef(false);
   const formStartedRef = useRef(false);
   const resultCardRef = useRef<HTMLDivElement | null>(null);
+  const lastAppliedPrefillTokenRef = useRef<number>(0);
 
   const activeSegment = getSegmentById(selectedSegmentId);
   const quickPartSuggestions = activeSegment?.quickParts ?? DEFAULT_QUICK_PARTS;
@@ -312,6 +323,63 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
     const timer = window.setTimeout(() => setIsSegmentPulsing(false), 1400);
     return () => window.clearTimeout(timer);
   }, [segmentPulseKey]);
+
+  // Pre-fill or append a part selected from the visual parts gallery
+  useEffect(() => {
+    if (
+      !prefilledPartRequest ||
+      !prefilledPartRequest.description.trim() ||
+      prefilledPartRequest.token === lastAppliedPrefillTokenRef.current
+    ) {
+      return;
+    }
+    lastAppliedPrefillTokenRef.current = prefilledPartRequest.token;
+    const cleanDesc = prefilledPartRequest.description.trim();
+    const itemType = prefilledPartRequest.itemType;
+
+    setSubmittedQuote(null);
+    setPartError('');
+    setVehicles((prev) => {
+      const targetIdx = Math.min(activeVehicleIndex, Math.max(0, prev.length - 1));
+      const target = prev[targetIdx];
+      if (!target) return prev;
+      const next = [...prev];
+
+      if (!target.partDescription.trim()) {
+        next[targetIdx] = {
+          ...target,
+          partDescription: cleanDesc,
+          partItemType: itemType,
+        };
+        return next;
+      }
+
+      const normalizedIncoming = cleanDesc.toLowerCase();
+      const alreadyExists =
+        target.partDescription.trim().toLowerCase() === normalizedIncoming ||
+        target.additionalParts.some(
+          (entry) => entry.description.trim().toLowerCase() === normalizedIncoming
+        );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      next[targetIdx] = {
+        ...target,
+        additionalParts: [
+          ...target.additionalParts,
+          {
+            id: `part-${generateUid()}`,
+            itemType,
+            description: cleanDesc,
+            techNote: '',
+            quantity: 1,
+          },
+        ],
+      };
+      return next;
+    });
+  }, [prefilledPartRequest, activeVehicleIndex]);
 
   // Keep Vehicle 1 synced if vehicleInfo draft changes externally (e.g., reset or modal update)
   useEffect(() => {
@@ -1206,6 +1274,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
       const confirmed =
         outcome.persistedInDatabase === true && outcome.deliveryStage === 'confirmed_db';
 
+      setWhatsappOpenedForDocId(null);
       setSubmittedQuote({
         docId: outcome.requestId,
         order: outcome.order,
@@ -1386,6 +1455,97 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
                   : 'border-slate-200'
               }`}
             >
+              {/* Interactive Live WhatsApp Dispatch & Protocol Indicator */}
+              {(() => {
+                const isTrackerConfirmed =
+                  submittedQuote?.persistedInDatabase === true &&
+                  submittedQuote?.deliveryStage === 'confirmed_db';
+                const isTrackerBatch =
+                  Boolean(submittedQuote?.isBatch) &&
+                  Array.isArray(submittedQuote?.batchEntries) &&
+                  (submittedQuote?.batchEntries?.length ?? 0) >= 2;
+                const trackerProtocol = submittedQuote
+                  ? isTrackerConfirmed
+                    ? isTrackerBatch
+                      ? submittedQuote.batchCode || submittedQuote.order.protocol
+                      : submittedQuote.order.protocol
+                    : 'Aguardando código'
+                  : '';
+                const completedStepCount =
+                  Number(progressState.contactDone) +
+                  Number(progressState.vehiclesDone) +
+                  Number(progressState.partsDone);
+                const nextMissingStepLabel = !progressState.contactDone
+                  ? 'Contato'
+                  : !progressState.vehiclesDone
+                    ? 'Veículo'
+                    : 'Peças';
+
+                const focusNextMissingField = () => {
+                  if (customerName.trim().length < 2) {
+                    document.getElementById('section-customer')?.focus();
+                    return;
+                  }
+                  if (!validatePhone(phone.trim())) {
+                    document.getElementById('section-phone')?.focus();
+                    return;
+                  }
+                  if (!activeVehicle.model.trim()) {
+                    document.getElementById('section-vehicle-model')?.focus();
+                    return;
+                  }
+                  if (!activeVehicle.year.trim()) {
+                    document.getElementById('section-vehicle-year')?.focus();
+                    return;
+                  }
+                  document.getElementById('section-part')?.focus();
+                };
+
+                return (
+                  <QuoteStatusTracker
+                    submitting={submitting}
+                    liveDeliveryStage={liveDeliveryStage}
+                    isFormReady={
+                      progressState.contactDone &&
+                      progressState.vehiclesDone &&
+                      progressState.partsDone
+                    }
+                    completedStepCount={completedStepCount}
+                    nextMissingStepLabel={nextMissingStepLabel}
+                    onFocusNextMissingField={focusNextMissingField}
+                    submitted={
+                      submittedQuote
+                        ? {
+                            docId: submittedQuote.docId,
+                            protocol: trackerProtocol,
+                            isConfirmed: isTrackerConfirmed,
+                            isBatch: isTrackerBatch,
+                            vehicleCount: submittedQuote.batchEntries?.length ?? 1,
+                            followUpWhatsappUrl: submittedQuote.followUpWhatsappUrl,
+                          }
+                        : null
+                    }
+                    whatsappOpened={
+                      Boolean(submittedQuote) &&
+                      whatsappOpenedForDocId === submittedQuote?.docId
+                    }
+                    copiedProtocol={copiedProtocol}
+                    retryingSync={retryingSync}
+                    onCopyProtocol={handleCopyProtocol}
+                    onOpenWhatsApp={(source) => {
+                      if (!submittedQuote) return;
+                      setWhatsappOpenedForDocId(submittedQuote.docId);
+                      trackFunnelEvent('whatsapp_click', {
+                        source,
+                        channel: 'whatsapp',
+                        deliveryStage: submittedQuote.deliveryStage,
+                      });
+                    }}
+                    onRetrySync={handleRetryPendingQuote}
+                  />
+                );
+              })()}
+
               {/* Post-Submit Confirmation / Honest Fallback Card */}
               <AnimatePresence mode="wait">
                 {submittedQuote && (() => {
@@ -1593,15 +1753,16 @@ export const CatalogSection: React.FC<CatalogSectionProps> = React.memo(({
                           target="_blank"
                           rel="noopener noreferrer"
                           data-testid="section-followup-whatsapp-link"
-                          onClick={() =>
+                          onClick={() => {
+                            setWhatsappOpenedForDocId(submittedQuote.docId);
                             trackFunnelEvent('whatsapp_click', {
                               source: isConfirmed
                                 ? 'site_form_confirmed_followup'
                                 : 'site_form_pending_followup',
                               channel: 'whatsapp',
                               deliveryStage: submittedQuote.deliveryStage,
-                            })
-                          }
+                            });
+                          }}
                           className="min-h-[48px] px-5 py-3 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                         >
                           <MessageSquare className="w-5 h-5 shrink-0" aria-hidden="true" />
